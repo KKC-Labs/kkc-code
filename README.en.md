@@ -37,11 +37,11 @@ Remote Control in the Claude app and claude.ai/code also lets you continue a Cla
 | | KKC CODE | Claude app Remote Control |
 |---|---|---|
 | Multiple sessions | Many cells on one screen; **see only the ones waiting for you** | One remote session per interactive process (more with server mode) |
-| Hitting the usage limit | **Continue on another account or hand off to Codex** (the conversation carries on) · every account's usage at a glance | None |
+| Hitting the usage limit | **Continue on another account or hand off to Codex** (set per cell in advance; the conversation carries on) · every account's usage at a glance | Wait and continue automatically when the limit resets, or add usage credits (same account) |
 | Conversation history | Stays on your Mac (parts go to phone notifications and the browser) | Stored on Anthropic servers while connected |
 | Supported sign-in | Whatever your Claude Code runs with | Subscription sign-in only (Pro, Max, …); no API keys, Bedrock or gateways |
 | What you see | A readable chat view + **the real terminal** (shells or other tools in tmux windows too) | The Claude Code conversation |
-| Long work | After compaction or restart, the work note is read back in | None |
+| Long work | After compaction or restart, the work note is read back in | Claude Code's built-in compaction summary |
 | Files and photos | Open photos, videos and files from your Mac that appear in the chat; attach photos from your phone | Send photos and files from your phone |
 | Setup | Install on your Mac; Tailscale for the phone | Nothing to install: the Claude app or a browser |
 | Access from outside | Only inside your own Tailscale network | Anywhere (through Anthropic's servers) |
