@@ -1,0 +1,82 @@
+# 공개판 경로	놓을 자리(홈 기준) — tools/oss-export.py 가 우리 배포 맵에서 만든다 · install.sh 가 읽는다
+server/webterm-keys.py	Library/Application Support/kkc-code/webterm-keys.py
+server/webterm_auth.py	Library/Application Support/kkc-code/webterm_auth.py
+server/wt_base.py	Library/Application Support/kkc-code/wt_base.py
+server/wt_cell.py	Library/Application Support/kkc-code/wt_cell.py
+server/wt_imgfetch.py	Library/Application Support/kkc-code/wt_imgfetch.py
+server/wt_pane.py	Library/Application Support/kkc-code/wt_pane.py
+server/wt_credit.py	Library/Application Support/kkc-code/wt_credit.py
+server/wt_media.py	Library/Application Support/kkc-code/wt_media.py
+server/wt_record.py	Library/Application Support/kkc-code/wt_record.py
+server/wt_say.py	Library/Application Support/kkc-code/wt_say.py
+server/wt_sid.py	Library/Application Support/kkc-code/wt_sid.py
+server/wt_tmux.py	Library/Application Support/kkc-code/wt_tmux.py
+server/wt_acct.py	Library/Application Support/kkc-code/wt_acct.py
+server/wt_bulk.py	Library/Application Support/kkc-code/wt_bulk.py
+server/wt_usage.py	Library/Application Support/kkc-code/wt_usage.py
+server/wt_ac.py	Library/Application Support/kkc-code/wt_ac.py
+server/wt_ai.py	Library/Application Support/kkc-code/wt_ai.py
+server/wt_models.py	Library/Application Support/kkc-code/wt_models.py
+server/wt_browser.py	Library/Application Support/kkc-code/wt_browser.py
+server/wt-fileproxy.py	Library/Application Support/kkc-code/wt-fileproxy.py
+harness/accounts/cc-profile-list.sh	.kkc-code/cc-profile-list.sh
+harness/accounts/cc-profile-rm.sh	.kkc-code/cc-profile-rm.sh
+harness/accounts/cc-profile-use.sh	.kkc-code/cc-profile-use.sh
+harness/accounts/cc-restart-sessions.sh	.kkc-code/cc-restart-sessions.sh
+harness/boot/cc-nightly-cell-restart.py	.kkc-code/cc-nightly-cell-restart.py
+harness/boot/codex-relay.py	.kkc-code/codex-relay.py
+harness/boot/resume-cell.sh	.kkc-code/resume-cell.sh
+harness/boot/ts-bind-exec.sh	.kkc-code/ts-bind-exec.sh
+harness/boot/restart-plan2.py	.kkc-code/restart-plan2.py
+harness/hooks/agent-hook.js	.kkc-code/agent-hook.js
+harness/hooks/cc-context-warn-midturn.sh	.kkc-code/cc-context-warn-midturn.sh
+harness/hooks/cc-context-warn.sh	.kkc-code/cc-context-warn.sh
+harness/hooks/cc-precompact-pause.sh	.kkc-code/cc-precompact-pause.sh
+harness/hooks/cc-precompact-snap.sh	.kkc-code/cc-precompact-snap.sh
+harness/hooks/cc-prompt-wording-guard.js	.kkc-code/cc-prompt-wording-guard.js
+harness/hooks/cc-resume-brief.sh	.kkc-code/cc-resume-brief.sh
+harness/hooks/cell-pane-env.js	.kkc-code/cell-pane-env.js
+harness/hooks/cell-pane-env.sh	.kkc-code/cell-pane-env.sh
+harness/hooks/claude-notify.js	.kkc-code/claude-notify.js
+harness/hooks/context-checkpoint-tokens	.kkc-code/context-checkpoint-tokens
+harness/hooks/context-window-tokens	.kkc-code/context-window-tokens
+harness/hooks/continue-guard.js	.kkc-code/continue-guard.js
+harness/hooks/ctxmeter.py	.kkc-code/ctxmeter.py
+harness/hooks/ctxstatus.sh	.kkc-code/ctxstatus.sh
+harness/hooks/ctxtokens.py	.kkc-code/ctxtokens.py
+harness/hooks/danger-guard.js	.kkc-code/danger-guard.js
+harness/hooks/handoff-log.js	.kkc-code/handoff-log.js
+harness/hooks/lang-guard.js	.kkc-code/lang-guard.js
+harness/hooks/model-switch-watch.js	.kkc-code/model-switch-watch.js
+harness/hooks/owner-pins.py	.kkc-code/owner-pins.py
+harness/hooks/playbook-hint.js	.kkc-code/playbook-hint.js
+harness/hooks/question-judge.js	.kkc-code/question-judge.js
+harness/hooks/reply-image-check.js	.kkc-code/reply-image-check.js
+harness/hooks/secret-print-guard.js	.kkc-code/secret-print-guard.js
+harness/hooks/usage-cap.py	.kkc-code/usage-cap.py
+harness/hooks/wf-pending.py	.kkc-code/wf-pending.py
+harness/hooks/wording-guard-terms.txt	.kkc-code/wording-guard-terms.txt
+harness/bin/cc-accounts.py	.kkc-code/cc-accounts.py
+harness/bin/limit-sampler.py	.kkc-code/limit-sampler.py
+harness/bin/alt-watch.py	.kkc-code/alt-watch.py
+harness/bin/ws-curate.py	.kkc-code/ws-curate.py
+harness/bin/pb-usage.py	.kkc-code/pb-usage.py
+harness/bin/mem-check.py	.kkc-code/mem-check.py
+harness/bin/wf-harvest.py	.kkc-code/wf-harvest.py
+harness/bin/wf-harvest-live.py	.kkc-code/wf-harvest-live.py
+harness/bin/wf-health.py	.kkc-code/wf-health.py
+harness/bin/cc-profile-add.sh	.kkc-code/cc-profile-add.sh
+harness/bin/push-send.mjs	Library/Application Support/kkc-code/push/push-send.mjs
+harness/bin/webterm-restore.py	Library/Application Support/kkc-code/webterm-restore.py
+harness/bin/claude-webterm.sh	Library/Application Support/kkc-code/claude-webterm.sh
+harness/bin/webterm.tmux.conf	Library/Application Support/kkc-code/webterm.tmux.conf
+harness/bin/detach-run.py	.kkc-code/detach-run.py
+harness/bin/codex-resume.py	.kkc-code/codex-resume.py
+harness/bin/cell-addr.py	.kkc-code/cell-addr.py
+harness/bin/cell-heal.py	.kkc-code/cell-heal.py
+harness/bin/compact-ask.py	.kkc-code/compact-ask.py
+harness/bin/reg-open.py	.kkc-code/reg-open.py
+harness/claude/CLAUDE.md	.kkc-code/CLAUDE.md
+harness/claude/PLAYBOOK.template.md	.kkc-code/PLAYBOOK.template.md
+harness/claude/RULEBOOK.md	.kkc-code/RULEBOOK.md
+harness/hooks/cell-commands.map	.kkc-code/cell-commands.map

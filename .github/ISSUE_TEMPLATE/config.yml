@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 보안 신고 · Security report
+    url: https://github.com/KKC-Labs/kkc-code/security/advisories/new
+    about: 보안 문제는 비공개로 · Report security issues privately

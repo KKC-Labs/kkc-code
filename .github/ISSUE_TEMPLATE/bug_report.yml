@@ -1,0 +1,29 @@
+name: 버그 · Bug
+description: 안 되는 것 알리기 · Something isn't working
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 무엇이 일어났나요 · What happened
+      description: 한 것 · 기대한 것 · 일어난 것 · What you did, expected, and got
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: 판 · Versions
+      description: macOS · Claude Code(claude --version) · 브라우저 · browser
+  - type: textarea
+    id: logs
+    attributes:
+      label: 기록 · Logs
+      description: ~/Library/Logs/kkc-code/webhub.log 의 관련 줄(토큰 · 비밀번호 · 개인 경로는 지우고) · related lines (remove secrets)
+      render: text
+  - type: checkboxes
+    id: secret
+    attributes:
+      label: 확인 · Check
+      options:
+        - label: 보안 문제가 아닙니다(보안 문제는 SECURITY.md) · This is not a security issue (see SECURITY.md)
+          required: true

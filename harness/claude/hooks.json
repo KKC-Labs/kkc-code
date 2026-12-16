@@ -1,0 +1,197 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/agent-hook.js"
+          },
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/danger-guard.js"
+          },
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/playbook-hint.js"
+          },
+          {
+            "type": "command",
+            "command": "/bin/bash {KKC}/cc-context-warn-midturn.sh"
+          },
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/cc-prompt-wording-guard.js"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/lang-guard.js"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/agent-hook.js"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/agent-hook.js"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash {KKC}/cc-resume-brief.sh"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash {KKC}/cc-context-warn.sh"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/claude-notify.js"
+          },
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/agent-hook.js"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/lang-guard.js"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/continue-guard.js"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/claude-notify.js"
+          },
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/agent-hook.js"
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash {KKC}/cc-resume-brief.sh"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash {KKC}/cc-precompact-pause.sh"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash {KKC}/cc-precompact-snap.sh"
+          }
+        ]
+      }
+    ],
+    "PreModelSwitch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/model-switch-watch.js"
+          }
+        ]
+      }
+    ],
+    "PostModelSwitch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/model-switch-watch.js"
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/agent-hook.js"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/agent-hook.js"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{NODE} {KKC}/handoff-log.js"
+          }
+        ]
+      }
+    ]
+  }
+}

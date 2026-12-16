@@ -1,0 +1,14 @@
+name: 제안 · Idea
+description: 있으면 좋을 것 · Suggest an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 무엇이 불편한가요 · What's the problem
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 어떻게 되면 좋을까요 · What would help
