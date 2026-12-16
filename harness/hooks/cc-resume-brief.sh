@@ -467,8 +467,9 @@ echo "--- 이어가기 전 확인 ---"
 echo "1) 위 WORK_STATUS/git과 지금 하려는 일이 맞는가? 어긋나면 사용자에게 먼저 물을 것."
 echo "2) 완료로 보이는 것을 다시 만들지 말 것 — git log/status가 이미 끝난 일을 말해준다."
 echo "3) 톤·형식은 이 프로젝트 CLAUDE.md/PLAYBOOK 규약을 따를 것(압축으로 흐려졌을 수 있다)."
-echo "   ★사용자께 쓰는 말은 **한국어 합니다체**(식별자·명령만 원문) — 압축 직후 첫 보고가 영어로 새는 비율이 평소의 약 3배다"
-echo "   (30일 압축 299회 중 20% · 평소 글 7% · 요약이 영어였으면 28%). 첫 문장을 쓰기 전에 언어부터 볼 것."
+_rl="$(/usr/bin/python3 -c 'import json,os,sys; d=os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"); print(str(json.load(open(os.path.join(d,"settings.json"))).get("language","")))' 2>/dev/null)"   # 공개판: 사용자가 정한 응답 언어를 따른다
+case "$_rl" in *한국어*|*[Kk]orean*|ko|ko-*) echo "   ★사용자에게 쓰는 말은 한국어로(식별자 · 명령만 원문). 압축 직후 첫 보고가 다른 언어로 새기 쉽다. 첫 문장을 쓰기 전에 언어부터 볼 것.";;
+  *) echo "   ★Reply in the language the user writes in (identifiers and commands as-is). The first report after a compaction tends to slip into another language.";; esac
 echo "4) ★**단계가 끝날 때마다 WORK_STATUS를 갱신할 것.** 다음 압축 때 이 블록이 주입하는 내용이 곧 그 파일이다 —"
 echo "   갱신을 미루면 다음의 네가 낡은 사실로 이어가게 된다. 이 지시도 매번 함께 주입되므로 잊을 수 없다."
 echo "=== 브리핑 끝 ==="

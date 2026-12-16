@@ -57,6 +57,11 @@ KKC CODE 에서는 Claude Code 에 일을 맡기는 작업창 하나를 **셀**�
 |---|---|---|
 | <img src="docs/assets/phone-list.png" width="220" alt="셀 목록: 답 필요 · 작업 중 · 쉬는 중"> | <img src="docs/assets/phone-chat.png" width="220" alt="대화 아래 선택지 카드"> | <img src="docs/assets/desktop.png" width="420" alt="데스크톱: 왼쪽 셀 목록과 대화"> |
 
+<p align="center">
+  <img src="docs/assets/demo-desktop.webp" alt="데스크톱: 옆 목록의 「답하기」를 눌러 선택지로 답하고 일이 이어지는 장면" width="720"><br>
+  <sub>맥에서: 옆 목록 「답하기」 → 선택지 → 바로 이어집니다(화면 속 셀 · 대화는 예시)</sub>
+</p>
+
 ### 긴 작업은 어떻게 이어 가나
 
 대화가 길어지면 Claude Code 는 앞부분을 짧게 요약합니다(**대화 압축**). 이때 끝낸 일이나 다음 할 일이 빠지기 쉽습니다.
@@ -119,7 +124,7 @@ cd kkc-code && ./install.sh
 | 포트를 다른 프로그램이 쓴다고 나옴 | `KKC_PORT=9091 ./install.sh` |
 | 화면이 안 열림 | 설치 결과의 「허브 응답」을 보고 `~/Library/Logs/kkc-code/webhub.log` 확인 |
 | 등록 주소가 만료됨 | 맥 터미널에서 `python3 ~/.kkc-code/reg-open.py` |
-| 폰 주소가 안 나옴 | Tailscale 연결 · 관리 화면의 HTTPS 인증서 켜기를 확인하고 `./install.sh` 를 다시(패스키를 등록하기 전에) |
+| 폰 주소가 안 나옴 · 나중에 폰을 더하고 싶음 | Tailscale 연결 · 관리 화면의 HTTPS 인증서 켜기를 확인하고 `./install.sh --readdress`. 주소가 바뀌면 설치 화면에 나온 새 등록 주소로 패스키를 다시 등록합니다(옛 패스키는 옆으로 옮겨 둡니다) |
 | 폰 알림이 안 옴 | 「설정 → 화면·알림 → 푸시 알림」 · 폰의 알림 권한 · 방해 금지 확인 |
 | 파일 미리보기가 안 됨 | 맥 앞에서 「설정 → 미리보기 폴더 허락 → 다시 받기」 |
 
@@ -147,7 +152,7 @@ cd kkc-code && ./install.sh
 
 <details><summary>영어로 써도 되나요?</summary>
 
-Claude Code 와는 어느 언어로든 일할 수 있습니다. 다만 화면 글과 압축 · 재시작 때 넣는 안내는 지금 한국어라, 그 뒤 답에 한국어가 섞일 수 있습니다.
+Claude Code 와는 어느 언어로든 일할 수 있습니다. 화면 글과 압축 · 재시작 때 넣는 안내는 지금 한국어지만, 그 안내가 Claude 에게 사용자가 쓰는 언어로 답하라고 일러 둡니다. Claude Code 의 `/config` 에서 응답 언어를 정해 두면 더 확실합니다.
 </details>
 
 ## 기여하기

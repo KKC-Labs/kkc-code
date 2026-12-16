@@ -5,7 +5,7 @@
 #   ./install.sh --yes         묻지 않고 추천대로(한 줄 더함 · 테일스케일이 있으면 폰 연결도 켬)
 #   ./install.sh --uninstall   서비스를 내리고 앱 폴더를 옆으로 옮긴다(지우지 않는다 · 상태 폴더와 기록은 그대로)
 #   ./install.sh --no-services 파일만 놓는다(서비스 등록 · 폰 연결 · 폴더 허락 창은 건너뜀 · 시험용)
-#   ./install.sh --readdress   접속 주소(이 맥 · 폰)를 다시 정한다(다시 설치는 원래 주소를 그대로 둔다 · 패스키가 그 주소에 묶여 있다)
+#   ./install.sh --readdress   접속 주소(이 맥 · 폰)를 다시 정한다(나중에 폰을 더할 때 · 주소가 바뀌면 패스키를 새 주소로 다시 등록)
 #
 # 놓는 자리(홈을 어지르지 않는다):
 #   ~/.kkc-code/                      도구 · 훅 · 허브 화면(hub/) · 붙여넣기(paste/) · 헌장
@@ -163,6 +163,8 @@ mkdir -p "$APP/hub" && cp -R "$SRC/hub/." "$APP/hub/" && ok "허브 화면 → ~
 # 놓지 못한 파일이 있으면 여기서 멈춘다. 예전엔 경고만 하고 서비스까지 올린 뒤 「끝났습니다」라고 했다(빠진 파일로 허브 · 훅이 조용히 안 돈다)
 [ "$bad" = 0 ] && ok "파일 ${n}개" || die "파일 ${bad}개를 놓지 못해 설치를 멈춥니다(위 줄). 받은 폴더가 온전한지 · 디스크 여유를 확인한 뒤 다시 돌리세요"
 if [ "$kept" -gt 0 ]; then ok "고쳐 쓰던 설정 ${kept}개는 그대로 둠(새 판은 같은 자리에 .new)"; fi
+# 대화가 꽉 차기 직전에 「작업 메모부터 남기라」고 알리는 훅을 켠다(처음 설치만 · 끄려면 이 파일을 지운다)
+if [ ! -e "$APP/context-warn.enabled" ] && [ ! -e "$APP/context-warn.off" ]; then touch "$APP/context-warn.enabled" && ok "대화가 꽉 차기 직전 작업 메모 알림 켬(끄려면 ~/.kkc-code/context-warn.off 를 만들고 context-warn.enabled 를 지움)"; fi
 
 # ── 3. 하네스(~/.claude) ─────────────────────────────────────────────────
 say "▶ 3/7 하네스(~/.claude)"
@@ -252,7 +254,10 @@ say "▶ 5/7 접속 주소"
 ORIGIN_LOCAL="http://localhost:$PORT"; ALLOW="$ORIGIN_LOCAL"; RPID="localhost"; WAO="$ORIGIN_LOCAL"; PHONE=""
 # 다시 설치(업데이트)는 원래 주소를 그대로 둔다. 패스키는 그 주소(RP ID)에 묶여 있어, 테일스케일이 잠깐 꺼진 때 다시 설치하면 이 맥 주소로 바뀌어 잠겼다.
 #   패스키가 이미 있고 같은 포트일 때만(아직 등록 전이면 새로 정한다) · 바꾸려면 --readdress
-KEEPADDR=""
+KEEPADDR=""; OLDRPID=""
+if [ -f "$LA/$L_HUB.plist" ]; then OLDRPID="$("$PY" -c 'import plistlib, sys
+try: print(str((plistlib.load(open(sys.argv[1], "rb")).get("EnvironmentVariables") or {}).get("WT_RPID") or ""))
+except Exception: print("")' "$LA/$L_HUB.plist" 2>/dev/null)"; fi
 if [ "$READDR" = 0 ] && [ -f "$LA/$L_HUB.plist" ] && [ -s "$SUP/webterm-passkey.json" ]; then
   KEEPADDR="$("$PY" -c 'import json, plistlib, sys
 try: e = plistlib.load(open(sys.argv[1], "rb")).get("EnvironmentVariables") or {}
@@ -279,8 +284,16 @@ except Exception: print("")' 2>/dev/null)"
       PHONE="https://$DNS:$TS_PORT"; ALLOW="$PHONE,$ORIGIN_LOCAL"; RPID="$DNS"; WAO="$PHONE"
       ok "폰 주소 $PHONE"
     else warn "테일스케일 https 를 켜지 못함(관리 화면의 HTTPS 인증서 켜기가 필요할 수 있음). 이 맥에서만 엽니다"; fi
-  else warn "폰 연결은 건너뜀. 이 맥에서만 엽니다"; fi
-else ok "이 맥 주소 $ORIGIN_LOCAL(테일스케일이 없으면 폰 연결은 건너뜁니다)"; fi
+  else warn "폰 연결은 건너뜀. 이 맥에서만 엽니다(나중에 폰을 더하려면 ./install.sh --readdress)"; fi
+else ok "이 맥 주소 $ORIGIN_LOCAL(폰 연결은 건너뜀 · 나중에 폰을 더하려면 테일스케일을 켠 뒤 ./install.sh --readdress)"; fi
+
+# 주소를 다시 정해(--readdress) 패스키 주소(RP ID)가 바뀌면 옛 패스키는 새 주소에서 안 맞는다. 옆으로 옮겨 두고 새 주소로 다시 등록받는다
+#   (나중에 폰을 더하는 길 · 등록은 설치 화면의 일회용 주소로만 받으니 그사이 남이 먼저 등록하지 못한다)
+if [ "$READDR" = 1 ] && [ -n "$OLDRPID" ] && [ "$OLDRPID" != "$RPID" ] && [ -s "$SUP/webterm-passkey.json" ]; then
+  if mv "$SUP/webterm-passkey.json" "$SUP/webterm-passkey.json.bak-readdress-$STAMP"; then
+    warn "접속 주소가 바뀌어($OLDRPID → $RPID) 패스키를 새 주소로 다시 등록합니다(옛 패스키는 webterm-passkey.json.bak-readdress-$STAMP 로 옮겨 둠)"
+  else die "옛 패스키를 옮기지 못해 주소를 바꾸지 않습니다"; fi
+fi
 
 # ── 6. 서비스 ───────────────────────────────────────────────────────────
 say "▶ 6/7 서비스"

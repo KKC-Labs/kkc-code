@@ -59,6 +59,11 @@ In KKC CODE, each Claude Code workspace is called a **cell**.
 |---|---|---|
 | <img src="docs/assets/phone-list.png" width="220" alt="Cell list: needs answer, working, idle"> | <img src="docs/assets/phone-chat.png" width="220" alt="Choice card under the chat"> | <img src="docs/assets/desktop.png" width="420" alt="Desktop: cell list on the left and the chat"> |
 
+<p align="center">
+  <img src="docs/assets/demo-desktop.webp" alt="Desktop: pressing answer in the side list, picking a choice, and the work carrying on" width="720"><br>
+  <sub>On the Mac: "답하기" (answer) in the side list, pick a choice, and the work carries on (cells and chats shown are examples)</sub>
+</p>
+
 ### How long work carries on
 
 When a conversation gets long, Claude Code summarizes the earlier part (**compaction**), and finished work or next steps can get lost.
@@ -121,7 +126,7 @@ Try it: ask the first cell "Suggest two names for a to-do app and ask me which o
 | The port is used by another program | `KKC_PORT=9091 ./install.sh` |
 | The page doesn't open | Check "허브 응답" (hub response) in the installer output and `~/Library/Logs/kkc-code/webhub.log` |
 | The registration link expired | On the Mac: `python3 ~/.kkc-code/reg-open.py` |
-| No phone address | Check Tailscale is connected and HTTPS certificates are enabled in its admin console, then run `./install.sh` again (before registering a passkey) |
+| No phone address, or adding a phone later | Check Tailscale is connected and HTTPS certificates are enabled in its admin console, then run `./install.sh --readdress`. If the address changes, register your passkey again with the new link the installer shows (the old passkey is moved aside) |
 | No phone notifications | 설정 → 화면·알림 → 푸시 알림, the phone's notification permission, Do Not Disturb |
 | File previews don't work | At the Mac: 설정 → 미리보기 폴더 허락 → 다시 받기 (Settings → preview folder access → ask again) |
 
@@ -149,7 +154,7 @@ Each cell is a tmux window, so the terminal can run anything. The chat view, inb
 
 <details><summary>Can I work in English?</summary>
 
-You can work with Claude Code in any language. The screens and the notes inserted at compaction and restart are in Korean for now, so some Korean may show up in replies after that.
+You can work with Claude Code in any language. The screens and the notes inserted at compaction and restart are in Korean for now, but those notes tell Claude to reply in the language you write in. Setting a response language in Claude Code's `/config` makes it stick.
 </details>
 
 ## Contributing
