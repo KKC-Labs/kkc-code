@@ -259,18 +259,18 @@ def disables():
     return _FEAT["v"]
 
 
-def hook_args():
+def hook_args(brief_resume=False):
     ""
     hk = os.path.join(os.path.dirname(os.path.abspath(__file__)), "codex-hook.py")
     if not os.path.isfile(hk) or re.search(r"[^A-Za-z0-9_./-]", hk): return []   # 경로에 특수 글자가 있으면 따옴표 처리를 하지 않고 훅 없이(배포 자리 ~/.kkc-code 은 해당 없음)
     cmd = json.dumps("/usr/bin/python3 " + hk)     # JSON 글 = TOML 기본 글
     return ["--dangerously-bypass-hook-trust",
             "-c", 'hooks.PreToolUse=[{matcher="^(Bash|apply_patch)$",hooks=[{type="command",command=%s,timeout=20}]}]' % cmd,
-            "-c", 'hooks.SessionStart=[{matcher="^startup$",hooks=[{type="command",command=%s,timeout=20,additionalContextLimit=6000}]}]' % cmd]
+            "-c", 'hooks.SessionStart=[{matcher="%s",hooks=' % ("^(startup|resume)$" if brief_resume else "^startup$") + '[{type="command",command=%s,timeout=20,additionalContextLimit=6000}]}]' % cmd]
 
 
-def base_args():
-    a = ["--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check"] + hook_args()
+def base_args(brief_resume=False):
+    a = ["--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check"] + hook_args(brief_resume)
     if CFG.get("model"): a += ["-m", CFG["model"]]
     if CFG.get("effort"): a += ["-c", 'model_reasoning_effort="%s"' % CFG["effort"]]
     if CFG.get("tier"): a += ["-c", 'service_tier="%s"' % CFG["tier"]]
@@ -285,6 +285,9 @@ def short_cmd(c):
     if m: c = m.group(1).replace('\\"', '"')
     c = c.replace("\n", " ⏎ ")
     return c if len(c) <= 260 else c[:257] + "…"
+
+
+SHOWN = {"t": ""}                      # 이 턴에 화면에 낸 마지막 답(show)
 
 
 def show(o):
@@ -310,7 +313,9 @@ def show(o):
     if t != "item.completed": return
     if k == "agent_message":
         txt = str(it.get("text") or "").strip()
+        if txt and txt == SHOWN["t"]: return
         if txt:
+            SHOWN["t"] = txt
             state(last=txt[:4000])
             lines = txt.split("\n")
             out("codex: " + lines[0])
@@ -335,17 +340,127 @@ def show(o):
         out(C_RED + "오류 · " + msg[:400] + C_OFF)
 
 
-def run_turn(text):
-    """한 턴 — 첫 턴은 새 세션, 그다음은 같은 세션 이어 묻기. Ctrl+C(on_int)·허브의 SIGINT 는 그 턴만 끊는다."""
+_IMP_WAIT = 120                        # 대화 옮기기 전체 상한(초) — OpenAI 공식 플러그인과 같은 2분
+_IMP_HELLO = 20                        # 그 안에서 연결 인사(initialize) 답을 기다리는 상한 — 답이 없는 codex 때문에 첫 턴이 2분 늦지 않게
+
+
+def import_session(src):
+    ""
+    ch = os.environ.get("CODEX_HOME") or ""
+    if not ch or not os.path.isdir(ch): return "", "codex 계정 폴더를 몰라요"
+    h = os.path.join(D, "imp-home")
+    t0 = time.time(); P = {"p": None}; tid, why = "", "옮기기 오류"
+    try:
+        tid, why = _import_run(src, ch, h, t0, P)
+    finally:
+        p = P["p"]
+        if p is not None:
+            # ★거두기(wait · poll) 전에 묶음째 끈다 — 거두고 나면 그 번호가 다른 프로세스 묶음에 다시 쓰일 수 있다(남의 것을 끄게 된다)
+            try: p.stdin.close()
+            except Exception: pass
+            try: os.killpg(p.pid, signal.SIGTERM)
+            except Exception: pass                       # ESRCH · EPERM(좀비만 남은 묶음) = 이미 끝남
+            dl = time.time() + 3
+            while time.time() < dl and _grp_live(p.pid): time.sleep(0.1)
+            try: os.killpg(p.pid, signal.SIGKILL)        # 아직 남은 것(codex 가 띄운 자식 포함)
+            except Exception: pass
+            try: p.wait(5)
+            except Exception: pass
+        shutil.rmtree(h, ignore_errors=True)
+    log_event({"type": "relay.import", "t": time.time(), "ok": 1 if tid else 0, "thread": tid, "why": why, "ms": int((time.time() - t0) * 1000)})
+    return tid, why
+
+
+def _grp_live(pg):
+    """그 프로세스 묶음에 좀비 말고 살아 있는 것이 있나(import_session 이 끌 때 · 묶음 우두머리를 거두기 전에만 부른다)."""
+    try:
+        r = subprocess.run(["ps", "-axo", "pgid=,stat="], capture_output=True, text=True, timeout=5)
+        return any(len(x.split()) >= 2 and x.split()[0] == str(pg) and not x.split()[1].startswith("Z") for x in r.stdout.splitlines())
+    except Exception:
+        return False
+
+
+def _import_run(src, ch, h, t0, P):
+    """import_session 의 본문 → (세션 id, 까닭). 띄운 app-server 는 P["p"] 에 — 끄기 · 임시 홈 지우기는 부른 쪽 finally 가."""
+    shutil.rmtree(h, ignore_errors=True)
+    pd = os.path.join(h, ".claude", "projects", "-kkc-relay")
+    tid = ""; why = ""
+    try:
+        os.makedirs(pd, mode=0o700)
+        dst = os.path.join(pd, "relay-%d.jsonl" % time.time_ns())
+        shutil.copyfile(src, dst)
+        env = dict(os.environ); env.pop("CLAUDE_CONFIG_DIR", None); env["HOME"] = h; env["CODEX_HOME"] = ch
+        with open(os.path.join(D, "import.log"), "ab") as ef:
+            p = P["p"] = subprocess.Popen([codex_bin(), "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=ef, env=env,
+                                          cwd=CFG["folder"], start_new_session=True)
+        buf = [b""]
+
+        def send(o):
+            p.stdin.write((json.dumps(o) + "\n").encode("utf-8")); p.stdin.flush()
+
+        def recv(until=None):
+            while True:
+                if b"\n" in buf[0]:
+                    ln, buf[0] = buf[0].split(b"\n", 1)
+                    if not ln.strip(): continue
+                    try: o = json.loads(ln)
+                    except Exception: continue
+                    if isinstance(o, dict): return o
+                    continue
+                left = (until or (t0 + _IMP_WAIT)) - time.time()
+                if left <= 0: raise TimeoutError()
+                r, _, _ = select.select([p.stdout], [], [], min(left, 1.0))
+                if r:
+                    ch_ = os.read(p.stdout.fileno(), 65536)
+                    if not ch_: raise EOFError()
+                    buf[0] += ch_
+        send({"method": "initialize", "id": 1, "params": {"clientInfo": {"name": "kkc_relay", "title": "KKC CODE relay", "version": "1"}}})
+        while True:
+            try: o = recv(t0 + min(_IMP_HELLO, _IMP_WAIT))
+            except TimeoutError: return "", "codex 가 연결에 답하지 않음"
+            if o.get("id") == 1 and "method" not in o:
+                if o.get("error"): return "", "codex 연결 실패"
+                break
+        send({"method": "initialized"})
+        send({"method": "externalAgentConfig/import", "id": 2, "params": {"migrationItems": [{"itemType": "SESSIONS", "description": "KKC CODE relay", "cwd": None,
+              "details": {"plugins": [], "sessions": [{"path": dst, "cwd": CFG["folder"], "title": None}], "mcpServers": [], "hooks": [], "subagents": [], "commands": []}}]}})
+        while True:
+            o = recv()
+            if o.get("id") == 2 and "method" not in o and o.get("error"):
+                e = o["error"] if isinstance(o["error"], dict) else {}
+                return "", ("이 codex 판은 대화 옮기기를 몰라요" if e.get("code") == -32601 or "unknown" in str(e.get("message") or "").lower() else "codex 가 거절(%s)" % str(e.get("message") or "")[:80])
+            if o.get("method") != "externalAgentConfig/import/completed": continue
+            res = ((o.get("params") or {}).get("itemTypeResults") or [])
+            for x in res:
+                for s in ((x or {}).get("successes") or []):
+                    t = str((s or {}).get("target") or "")
+                    if re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z_-]{7,79}", t): tid = t
+                for f in ((x or {}).get("failures") or []):
+                    why = why or str((f or {}).get("subErrorType") or (f or {}).get("message") or "")[:80]
+            return (tid, "") if tid else ("", why or "옮긴 세션이 없어요")
+    except TimeoutError:
+        return "", "2분 안에 안 끝남"
+    except EOFError:
+        return "", "codex 가 도중에 끝남(판이 낡았을 수 있어요)"
+    except FileNotFoundError:
+        return "", "codex 를 찾지 못함"
+    except Exception as e:
+        return "", "오류 %s" % type(e).__name__
+
+
+def run_turn(text, first=False):
+    """한 턴 — 첫 턴은 새 세션, 그다음은 같은 세션 이어 묻기. Ctrl+C(on_int)·허브의 SIGINT 는 그 턴만 끊는다.
+    first = 옮긴 대화에 붙이는 첫 턴(이미 세션이 있지만 지시서 턴이다) — 셀 브리핑 훅을 이어 묻기에도 걸고 요약에 「지시서(자동)」로 남긴다."""
     n = int(STATE.get("turn") or 0) + 1
     tid = STATE.get("thread") or ""
     if tid:
-        cmd = [codex_bin(), "exec", "resume"] + base_args() + ["-c", 'sandbox_mode="workspace-write"', tid, "-"]
+        cmd = [codex_bin(), "exec", "resume"] + base_args(first) + ["-c", 'sandbox_mode="workspace-write"', tid, "-"]
     else:
         cmd = [codex_bin(), "exec"] + base_args() + ["-s", "workspace-write", "-C", CFG["folder"], "-"]
-    log_event({"type": "relay.turn", "n": n, "t": time.time(), "input": text[:20000], "resume": bool(tid)})
+    log_event({"type": "relay.turn", "n": n, "t": time.time(), "input": text[:20000], "resume": bool(tid), "auto": bool(first or not tid)})
     out(C_DIM + "── 턴 %d · %s ──" % (n, now_hm()) + C_OFF)
     CHILD["cut"] = False               # 지난 턴에 남은 표시를 지운다(아래 「띄우기 전에 들어온 Ctrl+C」)
+    SHOWN["t"] = ""                    # 같은 답 두 번 거르기는 턴 안에서만(show)
     state(phase="run", turn=n, since=time.time(), err="", limit="")
     with IN["lock"]: IN["echo"] = False    # 일하는 동안 친 글은 화면에 안 보이고 쌓였다가 다음 말이 된다(/claude 는 바로)
     rc = None; fin = False
@@ -487,10 +602,22 @@ def main():
         out(C_DIM + "이전 codex 세션 %s 를 이어 씁니다" % STATE["thread"][:8] + C_OFF)
         state(phase="idle", pid=0, since=time.time())
     else:
-        try: first = open(os.path.join(D, "handoff.md"), encoding="utf-8").read()
+        hf, fst = "handoff.md", False
+        imp = os.path.basename(str(CFG.get("imp") or ""))
+        if imp and os.path.isfile(os.path.join(D, imp)) and os.path.isfile(os.path.join(D, "handoff-imp.md")):
+            out(C_DIM + "Claude 대화를 codex 로 옮기는 중…" + C_OFF)
+            tid, why = import_session(os.path.join(D, imp))
+            if tid:
+                state(thread=tid, imported=tid, imp_err="")
+                out(C_DIM + "Claude 대화를 옮겼습니다(codex 세션 %s) · 그 대화에 이어서 일합니다" % tid[:8] + C_OFF)
+                hf, fst = "handoff-imp.md", True
+            else:
+                state(imp_err=why)
+                out(C_YEL + "대화 옮기기 안 됨(%s) · 요약 지시서로 시작합니다" % why + C_OFF)
+        try: first = open(os.path.join(D, hf), encoding="utf-8").read()
         except Exception: first = ""
-        if first.strip(): run_turn(first)
-        else: out("지시서(handoff.md)가 비었습니다"); state(phase="idle", pid=0, since=time.time())
+        if first.strip(): run_turn(first, first=fst)
+        else: out("지시서(%s)가 비었습니다" % hf); state(phase="idle", pid=0, since=time.time())
     idle_loop()
 
 

@@ -982,7 +982,8 @@ _RELAY_URLPW = re.compile(r"(://)[^/\s:@]+:[^/\s@]+@")
 _RELAY_LONG = re.compile(r"[A-Za-z0-9_+/=-]{32,}")
 def _relay_mask(s):
     s = _RELAY_PEM.sub("[가린 키]", str(s))
-    s = _RELAY_KV.sub(r"\1…", s); s = _RELAY_BEARER.sub(r"\1…", s); s = _RELAY_KNOWN.sub("…", s); s = _RELAY_URLPW.sub(r"\1…@", s)
+    s = _RELAY_BEARER.sub(r"\1…", s)
+    s = _RELAY_KV.sub(r"\1…", s); s = _RELAY_KNOWN.sub("…", s); s = _RELAY_URLPW.sub(r"\1…@", s)
     def lg(m):
         t = m.group(0)
         if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", t): return t                      # git 커밋·해시(16진 소문자)
@@ -1049,6 +1050,103 @@ def _relay_digest(sid):
         if fp not in seen: seen.append(fp)
     dg["files"] = list(reversed(seen[:25]))
     return dg
+_RELAY_IMP_READ = 12000000          # 대화 사본을 만들 때 기록 끝에서 읽는 양(바이트)
+_RELAY_IMP_MAX = 1500000            # 대화 사본 상한(바이트) — 넘으면 오래된 말부터 버린다(압축 요약은 남긴다)
+def _relay_clean_input(v, depth=0):
+    """도구 입력을 사본에 넣을 꼴로 — 글은 가리고(_relay_mask) 400자에서 자른다 · 목록은 30개까지 · 너무 깊으면 버린다."""
+    if depth > 4: return None
+    if isinstance(v, str):
+        s = _relay_mask(v)
+        return s if len(s) <= 400 else s[:400] + "…(줄임)"
+    if isinstance(v, dict): return {str(k)[:60]: _relay_clean_input(x, depth + 1) for k, x in list(v.items())[:40]}
+    if isinstance(v, list): return [_relay_clean_input(x, depth + 1) for x in v[:30]]
+    if isinstance(v, (int, float, bool)) or v is None: return v
+    return None
+def _relay_session_copy(sid, folder, dst):
+    ""
+    p = _relay_tx(sid)
+    if not p: return 0
+    try:
+        sz = os.path.getsize(p)
+        with open(p, "rb") as f:
+            f.seek(max(0, sz - _RELAY_IMP_READ)); buf = f.read()
+    except Exception: return 0
+    lines = buf.split(b"\n")
+    if sz > _RELAY_IMP_READ: lines = lines[1:]
+    objs = []
+    for ln in lines:
+        if not ln.strip(): continue
+        try: o = json.loads(ln)
+        except Exception: continue
+        if isinstance(o, dict): objs.append(o)
+    start = 0
+    for i, o in enumerate(objs):
+        if o.get("type") == "user" and o.get("isCompactSummary"): start = i
+    rows = []; qd = {}; n = 0
+    def row(t, o, msg):
+        return {"type": t, "uuid": str(o.get("uuid") or "") or "kkc-%d" % len(rows), "parentUuid": None, "sessionId": sid, "cwd": folder,
+                "timestamp": str(o.get("timestamp") or ""), "version": str(o.get("version") or ""), "entrypoint": "cli", "gitBranch": str(o.get("gitBranch") or ""),
+                "isSidechain": False, "userType": "external", "message": msg}
+    for o in objs[start:]:
+        t = o.get("type"); m = o.get("message") if isinstance(o.get("message"), dict) else {}
+        c = m.get("content"); ts = str(o.get("timestamp") or "")
+        if o.get("isSidechain"): continue
+        if t == "attachment":
+            a = o.get("attachment") if isinstance(o.get("attachment"), dict) else {}
+            org = a.get("origin") if isinstance(a.get("origin"), dict) else (o.get("origin") if isinstance(o.get("origin"), dict) else {})
+            if a.get("type") == "queued_command" and a.get("commandMode") in (None, "prompt") and not (a.get("isMeta") or o.get("isMeta")) and org.get("kind") in (None, "human"):
+                s = _relay_mask(_relay_text(a.get("prompt"), user=True))
+                if s: rows.append(row("user", o, {"role": "user", "content": s})); qd[s] = _relay_ep(ts)
+            continue
+        if t == "user":
+            if o.get("isCompactSummary"):
+                s = _relay_mask(_relay_text(c))[:20000]
+                if s: rows.append(row("user", o, {"role": "user", "content": "[이 셀 앞부분 대화의 압축 요약]\n" + s}))
+                continue
+            if o.get("isMeta"): continue
+            org = o.get("origin") if isinstance(o.get("origin"), dict) else {}
+            if org.get("kind") not in (None, "human"): continue
+            res = []
+            for it in (c if isinstance(c, list) else []):
+                if isinstance(it, dict) and it.get("type") == "tool_result":
+                    if not it.get("is_error"): continue          # 결과는 옮기지 않는다(자리 표시도 — 실측 한 기록에 130번 반복돼 군더더기) · 짧은 지시서가 한 번 알린다
+                    e = it.get("content")
+                    e = e if isinstance(e, str) else "\n".join(str(x.get("text") or "") for x in (e or []) if isinstance(x, dict))
+                    res.append({"type": "tool_result", "tool_use_id": str(it.get("tool_use_id") or ""), "content": "[도구 오류] " + _relay_mask(e)[:300]})
+            s = _relay_mask(_relay_text(c, user=True))
+            if s and s in qd and 0 <= _relay_ep(ts) - qd[s] < 1800: qd.pop(s); s = ""   # 도중 글의 user 사본(30분 안) — 한 번만
+            if res: rows.append(row("user", o, {"role": "user", "content": res + ([{"type": "text", "text": s}] if s else [])}))
+            elif s: rows.append(row("user", o, {"role": "user", "content": s})); n += 1
+        elif t == "assistant":
+            if o.get("isApiErrorMessage"): continue
+            out_ = []
+            for it in (c if isinstance(c, list) else []):
+                if not isinstance(it, dict): continue
+                k = it.get("type")
+                if k == "text":
+                    s = _relay_mask(re.sub(r"<system-reminder>.*?</system-reminder>", "", str(it.get("text") or ""), flags=re.S).strip())
+                    if s: out_.append({"type": "text", "text": s})
+                elif k == "tool_use":
+                    inp = _relay_clean_input(it.get("input") if isinstance(it.get("input"), dict) else {})
+                    out_.append({"type": "tool_use", "id": str(it.get("id") or ""), "name": str(it.get("name") or "")[:80], "input": inp or {}})
+            if out_:
+                rows.append(row("assistant", o, {"id": str(m.get("id") or ""), "type": "message", "role": "assistant", "model": str(m.get("model") or ""),
+                                                  "content": out_, "stop_reason": m.get("stop_reason")}))
+                n += 1
+    if not n: return 0
+    enc = [json.dumps(x, ensure_ascii=False) for x in rows]
+    keep0 = 1 if rows and isinstance(rows[0]["message"].get("content"), str) and rows[0]["message"]["content"].startswith("[이 셀 앞부분") else 0
+    tot = sum(len(e.encode("utf-8")) + 1 for e in enc)
+    while tot > _RELAY_IMP_MAX and len(rows) > keep0 + 1:
+        tot -= len(enc[keep0].encode("utf-8")) + 1; del rows[keep0]; del enc[keep0]
+    prev = None
+    for x in rows: x["parentUuid"] = prev; prev = x["uuid"]
+    tmp = "%s.tmp%d" % (dst, os.getpid())
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        for x in rows: f.write(json.dumps(x, ensure_ascii=False) + "\n")
+    os.replace(tmp, dst)
+    return n
 def _relay_lim(prof):
     """그 계정이 언제 풀리나 → (풀리는 epoch 또는 0, 찬 통 이름들). 사용량(그 계정 .claude.json)에서 100% 인 5시간·주간 통의 초기화 시각 중 가장 늦은 것.
     Fable 통은 보지 않는다 — Fable 이 아닌 모델을 쓰는 셀은 그 통이 차도 막히지 않는다."""
@@ -1123,8 +1221,9 @@ def _relay_git(folder):
         uh = _relay_hashes(top, unt)          # 맡기기 전부터 있던 추적 안 된 파일의 내용 — codex 가 고쳐도 git diff·새 파일 목록에 안 잡힌다
         return {"git": 1, "top": top, "head": head, "branch": br, "base": base, "dirty": len([l for l in st.splitlines() if l.strip()]), "untracked": unt, "uh": uh, "gb": gb}
     except Exception: return {"git": 0}
-def _relay_handoff(r, dg):
-    """codex 에게 주는 지시서(첫 턴 · 실행기가 stdin 으로 넘긴다)."""
+def _relay_handoff(r, dg, imported=False):
+    """codex 에게 주는 지시서(첫 턴 · 실행기가 stdin 으로 넘긴다). imported = 대화 사본을 codex 세션으로 옮긴 뒤에 줄 짧은 판(handoff-imp.md) —
+    사람 말 · Claude 말 · 명령 · 압축 요약은 옮긴 대화에 이미 있으니 빼고, 할 일 목록 · 고친 파일만 남긴다."""
     g = r.get("git") or {}
     lim = (" (%s)" % dg["limit"]) if dg.get("limit") else ""
     back = _relay_hm(r["back_at"]) if r.get("back_at") else "알 수 없음"
@@ -1145,6 +1244,15 @@ def _relay_handoff(r, dg):
           "## 턴을 마칠 때 마지막 답에 남길 것 (Claude 가 이것을 읽고 이어받습니다)",
           "1. 한 일  2. 바꾼 파일(경로)  3. 확인한 것(실행·시험 결과)  4. 못 한 것·막힌 것  5. Claude 가 이어서 할 일", "",
           "## 맡기 직전 Claude 가 하던 일 (셀 기록에서 뽑음)"]
+    if imported:
+        L += ["- 이 codex 세션의 앞부분이 이 셀 Claude 대화를 옮긴 것입니다(비밀값처럼 보이는 것은 가렸고 도구 결과는 뺐습니다). 마지막 사람 말과 Claude 의 마지막 답부터 이어 가세요.",
+              "- 파일 내용 · 명령 결과가 필요하면 직접 다시 읽거나 실행하세요."]
+        if dg.get("todos"):
+            L += ["", "### Claude 의 할 일 목록(마지막 상태)"]
+            for x in dg["todos"]:
+                if isinstance(x, dict): L.append("- [%s] %s" % (x.get("status") or "", str(x.get("content") or x.get("activeForm") or "")[:200]))
+        if dg.get("files"): L += ["", "### Claude 가 최근에 고친 파일"] + ["- " + x for x in dg["files"]]
+        return "\n".join(L) + "\n"
     if dg.get("user"):
         L += ["### 사용자(사람)가 최근에 시킨 말 — 마지막이 가장 최근"]
         for ts, s in dg["user"]: L += ["- [%s] %s" % (ts[5:16].replace("T", " "), s[:1500].replace("\n", "\n  "))]
@@ -1202,8 +1310,13 @@ def _relay_start(wid, name, why, effort="", force=False):
             except Exception: pass
             os.makedirs(d, mode=0o700, exist_ok=True)
             with open(os.path.join(d, "handoff.md"), "w", encoding="utf-8") as f: f.write(_relay_handoff(r, dg))
+            try: n_imp = _relay_session_copy(sid, folder, os.path.join(d, "session.jsonl"))
+            except Exception: n_imp = 0
+            if n_imp:
+                with open(os.path.join(d, "handoff-imp.md"), "w", encoding="utf-8") as f: f.write(_relay_handoff(r, dg, imported=True))
             _relay_jdump(os.path.join(d, "relay.json"), {"id": rid, "name": name, "folder": folder, "model": r["model"], "effort": r["effort"], "tier": r["tier"],
-                                                          "codex": cx["bin"], "home": cx.get("home") or "", "back": _relay_hm(lim_at) if lim_at else ""})
+                                                          "codex": cx["bin"], "home": cx.get("home") or "", "back": _relay_hm(lim_at) if lim_at else "",
+                                                          "imp": "session.jsonl" if n_imp else ""})
         except Exception as ex:
             shutil.rmtree(d, ignore_errors=True); return 500, {"ok": 0, "err": "지시서를 못 썼어요(%s)" % type(ex).__name__, "name": name}
         cmd = "/bin/zsh -l -c %s" % shlex.quote("exec python3 -u %s %s" % (shlex.quote(_RELAY_LAUNCH), shlex.quote(d)))
@@ -1293,7 +1406,7 @@ def _relay_summary(r):
     for o in _relay_events(r):
         t = o.get("type")
         if t == "relay.turn":
-            cur = {"n": o.get("n"), "t0": o.get("t") or 0, "t1": 0, "input": str(o.get("input") or ""), "auto": not o.get("resume"), "cmds": 0, "bad": [], "files": [], "last": "", "err": "", "rc": None}
+            cur = {"n": o.get("n"), "t0": o.get("t") or 0, "t1": 0, "input": str(o.get("input") or ""), "auto": bool(o.get("auto", not o.get("resume"))), "cmds": 0, "bad": [], "files": [], "last": "", "err": "", "rc": None}
             turns.append(cur); continue
         if cur is None: continue
         if t == "relay.end": cur["t1"] = o.get("t") or 0; cur["rc"] = o.get("rc")
@@ -1317,7 +1430,9 @@ def _relay_summary(r):
          "- 작업 폴더: %s" % r["folder"],
          "- codex: %s · %s · 세션 %s" % (r.get("model") or "기본", r.get("effort") or "기본", (st.get("thread") or "없음")),
          "- codex 사건 원문(명령·출력): %s" % os.path.join(r["dir"], "events.jsonl"),
-         "- codex 에게 준 지시서: %s" % os.path.join(r["dir"], "handoff.md")]
+         "- codex 에게 준 지시서: %s" % os.path.join(r["dir"], "handoff-imp.md" if st.get("imported") else "handoff.md")]
+    if st.get("imported"): L.append("- 대화 옮기기: 됨 — codex 가 이 셀 Claude 대화(가린 사본)를 세션 %s 로 가져와 이어 썼음" % str(st["imported"])[:36])
+    elif st.get("imp_err"): L.append("- 대화 옮기기: 안 됨(%s) — 요약 지시서로 시작" % str(st["imp_err"])[:120])
     if st.get("limit"): L.append("- ⚠️ codex 도 한도에 걸렸음: %s" % st["limit"][:200])
     if not turns: L += ["", "codex 가 한 일이 없습니다(턴 기록 없음)."]
     for x in turns:
