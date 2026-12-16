@@ -13,6 +13,22 @@
 #   ~/Library/Logs/kkc-code/          기록
 #   ~/Library/LaunchAgents/com.kkc-code.webhub.plist · com.kkc-code.webterm.plist
 #   ~/.claude/settings.json 의 훅(있던 것은 그대로 두고 더하기만 · 바꾸기 전 백업)
+# EN-HELP:START
+# KKC CODE installer: run ./install.sh once in the downloaded folder. Running it again updates in place (settings, history and passkeys are kept).
+#
+#   ./install.sh               asks when needed (whether to add one line to an existing ~/.claude/CLAUDE.md)
+#   ./install.sh --yes         no questions, recommended choices (adds the line · turns on phone access if Tailscale is there)
+#   ./install.sh --uninstall   stops the services and moves the app folder aside (nothing is deleted · state and history stay)
+#   ./install.sh --no-services files only (skips services, phone access and folder permission prompts · for testing)
+#   ./install.sh --readdress   sets the address (this Mac · phone) again (to add a phone later · if it changes, register the passkey again)
+#
+# Where things go (keeps your home folder tidy):
+#   ~/.kkc-code/                              tools · hooks · hub screens (hub/) · paste (paste/) · charter
+#   ~/Library/Application Support/kkc-code/   server · terminal runner · state (passkeys · cell layout)
+#   ~/Library/Logs/kkc-code/                  logs
+#   ~/Library/LaunchAgents/com.kkc-code.webhub.plist · com.kkc-code.webterm.plist
+#   hooks in ~/.claude/settings.json (existing entries are kept, ours are only added · backed up first)
+# EN-HELP:END
 set -u
 umask 022
 
@@ -27,14 +43,24 @@ PORT="${KKC_PORT:-9090}"   # 9090 이 이미 쓰이면 KKC_PORT=9091 ./install.s
 TS_PORT=9443
 STAMP="$(date +%Y%m%d-%H%M%S)"
 YES=0; SERVICES=1; UNINSTALL=0; REGCODE=""; READDR=0
+# 안내 글 언어: KKC_LANG(ko|en) → 없으면 맥의 첫 언어(AppleLanguages) → 그것도 없으면 LANG. 한국어가 아니면 영어
+EN=0
+case "${KKC_LANG:-}" in
+  en*) EN=1 ;;
+  ko*) EN=0 ;;
+  *) _al="$(defaults read -g AppleLanguages 2>/dev/null | sed -n '2p' | tr -d ' ",')"
+     case "${_al:-${LANG:-ko}}" in ko*) EN=0 ;; *) EN=1 ;; esac ;;
+esac
+export KKC_EN="$EN"
+t() { if [ "$EN" = 1 ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 for a in "$@"; do
   case "$a" in
     --yes|-y) YES=1 ;;
     --no-services) SERVICES=0 ;;
     --uninstall) UNINSTALL=1 ;;
     --readdress) READDR=1 ;;
-    -h|--help) sed -n '2,15p' "$0" | cut -c3-; exit 0 ;;
-    *) echo "모르는 옵션: $a (도움말: ./install.sh --help)"; exit 2 ;;
+    -h|--help) if [ "$EN" = 1 ]; then sed -n '/^# EN-HELP:START/,/^# EN-HELP:END/p' "$0" | sed '1d;$d' | cut -c3-; else sed -n '2,15p' "$0" | cut -c3-; fi; exit 0 ;;
+    *) echo "$(t "모르는 옵션: $a (도움말: ./install.sh --help)" "Unknown option: $a (help: ./install.sh --help)")"; exit 2 ;;
   esac
 done
 LAUNCHCTL="${KKC_LAUNCHCTL:-/bin/launchctl}"   # 시험이 가짜로 바꾼다
@@ -43,7 +69,7 @@ WAIT="${KKC_WAIT:-40}"                         # 0.5초 단위 기다림(허브 
 say()  { printf '%s\n' "$*"; }
 ok()   { printf '  ✅ %s\n' "$*"; }
 warn() { printf '  ⚠️  %s\n' "$*"; }
-die()  { printf '  ⛔ %s\n' "$*"; exit "${2:-1}"; }
+die()  { printf '  ⛔ %s\n' "$1"; exit "${2:-1}"; }   # 글은 첫 인자만(예전엔 "$*" 라 종료 코드 2 가 글 끝에 붙어 찍혔다)
 ask()  {   # ask "질문" → 0=예 · 1=아니오 (--yes 면 예 · 입력할 수 없으면 아니오)
   if [ "$YES" = 1 ]; then return 0; fi
   if [ ! -t 0 ]; then return 1; fi
@@ -51,11 +77,11 @@ ask()  {   # ask "질문" → 0=예 · 1=아니오 (--yes 면 예 · 입력할 �
   case "$r" in n|N|no|아니|아니오) return 1 ;; *) return 0 ;; esac
 }
 
-[ "$(uname -s)" = "Darwin" ] || die "맥에서만 돈다(지금은 $(uname -s))" 2
+[ "$(uname -s)" = "Darwin" ] || die "$(t "맥에서만 돈다(지금은 $(uname -s))" "macOS only (this is $(uname -s))")" 2
 
 # ── 지우기 ───────────────────────────────────────────────────────────────
 if [ "$UNINSTALL" = 1 ]; then
-  say "▶ KKC CODE 내리기"
+  say "$(t "▶ KKC CODE 내리기" "▶ Removing KKC CODE")"
   PYX="$(command -v python3 || echo /usr/bin/python3)"
   # 설치가 켠 테일스케일 https 전달(폰 주소)도 내린다. 남겨 두면 나중에 이 포트를 잡는 아무 프로그램이 그 이름으로 테일넷에 열린다
   if [ -f "$LA/$L_HUB.plist" ]; then
@@ -68,13 +94,13 @@ print(m.group(1) if m else "")' "$LA/$L_HUB.plist" 2>/dev/null)"
     if [ -z "$TSU" ]; then TSU="$(command -v tailscale 2>/dev/null)"; if [ -z "$TSU" ] && [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then TSU=/Applications/Tailscale.app/Contents/MacOS/Tailscale; fi; fi
     if [ "$TSU" = "none" ]; then TSU=""; fi
     if [ -n "$TSP" ] && [ -n "$TSU" ]; then
-      if "$TSU" serve --https="$TSP" off >/dev/null 2>&1; then ok "테일스케일 https $TSP 전달을 내림"; else warn "테일스케일 https $TSP 전달을 내리지 못함. 직접: tailscale serve --https=$TSP off"; fi
+      if "$TSU" serve --https="$TSP" off >/dev/null 2>&1; then ok "$(t "테일스케일 https $TSP 전달을 내림" "Turned off Tailscale https $TSP forwarding")"; else warn "$(t "테일스케일 https $TSP 전달을 내리지 못함. 직접: tailscale serve --https=$TSP off" "Couldn't turn off Tailscale https $TSP forwarding. Run: tailscale serve --https=$TSP off")"; fi
     fi
   fi
   # 훅부터 뺀다 — 앱 폴더를 먼저 옮기면 훅이 없는 파일을 가리킨 채 남을 수 있다(빼기에 실패하면 알리고 앱 폴더는 그대로 둔다)
   HOOKS_OUT=1
   if [ -f "$HOME/.claude/settings.json" ]; then
-    if ! cp -p "$HOME/.claude/settings.json" "$HOME/.claude/settings.json.bak-kkc-$STAMP"; then HOOKS_OUT=0; warn "settings.json 백업을 만들지 못해 훅을 빼지 않았습니다. 앱 폴더도 그대로 둡니다"
+    if ! cp -p "$HOME/.claude/settings.json" "$HOME/.claude/settings.json.bak-kkc-$STAMP"; then HOOKS_OUT=0; warn "$(t "settings.json 백업을 만들지 못해 훅을 빼지 않았습니다. 앱 폴더도 그대로 둡니다" "Couldn't back up settings.json, so the hooks were not removed. The app folder is left in place")"
     elif "$PYX" - "$HOME/.claude/settings.json" "$APP/" <<'PY'
 import json, os, sys
 p, app = sys.argv[1], sys.argv[2]
@@ -94,21 +120,21 @@ json.load(open(tmp, encoding="utf-8"))
 os.chmod(tmp, os.stat(real).st_mode & 0o777)
 os.replace(tmp, real)
 PY
-    then ok "~/.claude/settings.json 에서 KKC CODE 훅만 뺌(백업 settings.json.bak-kkc-$STAMP)"
-    else HOOKS_OUT=0; warn "~/.claude/settings.json 에서 훅을 빼지 못함(JSON 형식 확인). 앱 폴더는 옮기지 않고 둡니다. 고친 뒤 ./install.sh --uninstall 을 다시 돌리세요"; fi
+    then ok "$(t "~/.claude/settings.json 에서 KKC CODE 훅만 뺌(백업 settings.json.bak-kkc-$STAMP)" "Removed only the KKC CODE hooks from ~/.claude/settings.json (backup settings.json.bak-kkc-$STAMP)")"
+    else HOOKS_OUT=0; warn "$(t "~/.claude/settings.json 에서 훅을 빼지 못함(JSON 형식 확인). 앱 폴더는 옮기지 않고 둡니다. 고친 뒤 ./install.sh --uninstall 을 다시 돌리세요" "Couldn't remove the hooks from ~/.claude/settings.json (check the JSON). The app folder is left in place. Fix it and run ./install.sh --uninstall again")"; fi
   fi
   for L in "$L_HUB" "$L_TERM"; do
     "$LAUNCHCTL" bootout "gui/$(id -u)/$L" >/dev/null 2>&1 || true
-    if [ -f "$LA/$L.plist" ]; then mv "$LA/$L.plist" "$LA/$L.plist.removed-$STAMP"; ok "서비스 내림 · $L"; fi
+    if [ -f "$LA/$L.plist" ]; then mv "$LA/$L.plist" "$LA/$L.plist.removed-$STAMP"; ok "$(t "서비스 내림 · $L" "Service stopped · $L")"; fi
   done
-  if [ "$HOOKS_OUT" = 1 ] && [ -d "$APP" ]; then mv "$APP" "$APP.removed-$STAMP" && ok "앱 폴더를 옮겨 둠 → $APP.removed-$STAMP(확인 뒤 직접 지우세요)"; fi
-  say "  남긴 것: $SUP(패스키 · 셀 배치 · 계정) · $LOGD · ~/.claude/CLAUDE.md 의 한 줄(@~/.kkc-code/CLAUDE.md) · ~/.claude/skills 의 kkc-checkpoint · kkc-reflect · ~/Library/Caches/webterm-conv(미리보기)"
-  say "  셀 터미널(tmux)과 그 안의 Claude 는 그대로 돕니다. 끝내려면: tmux -L claude-web kill-server"
+  if [ "$HOOKS_OUT" = 1 ] && [ -d "$APP" ]; then mv "$APP" "$APP.removed-$STAMP" && ok "$(t "앱 폴더를 옮겨 둠 → $APP.removed-$STAMP(확인 뒤 직접 지우세요)" "Moved the app folder → $APP.removed-$STAMP (delete it yourself once you've checked)")"; fi
+  say "$(t "  남긴 것: $SUP(패스키 · 셀 배치 · 계정) · $LOGD · ~/.claude/CLAUDE.md 의 한 줄(@~/.kkc-code/CLAUDE.md) · ~/.claude/skills 의 kkc-checkpoint · kkc-reflect · ~/Library/Caches/webterm-conv(미리보기)" "  Kept: $SUP (passkeys · cell layout · accounts) · $LOGD · one line in ~/.claude/CLAUDE.md (@~/.kkc-code/CLAUDE.md) · kkc-checkpoint · kkc-reflect in ~/.claude/skills · ~/Library/Caches/webterm-conv (previews)")"
+  say "$(t "  셀 터미널(tmux)과 그 안의 Claude 는 그대로 돕니다. 끝내려면: tmux -L claude-web kill-server" "  The cell terminals (tmux) and Claude inside them keep running. To stop them: tmux -L claude-web kill-server")"
   exit 0
 fi
 
 # ── 1. 필요한 것 ──────────────────────────────────────────────────────────
-say "▶ 1/7 필요한 것 확인"
+say "$(t "▶ 1/7 필요한 것 확인" "▶ 1/7 Checking requirements")"
 pick() { for c in "$@"; do if [ -n "$c" ] && [ -x "$c" ]; then printf '%s' "$c"; return 0; fi; done; return 1; }
 BREW_PREFIX=""
 for b in /opt/homebrew /usr/local; do if [ -x "$b/bin/brew" ]; then BREW_PREFIX="$b"; break; fi; done
@@ -123,65 +149,65 @@ if [ -n "$TMUXB" ] && "$TMUXB" -V >/dev/null 2>&1; then ok "$("$TMUXB" -V) · $T
 if [ -n "$TTYDB" ] && "$TTYDB" --version >/dev/null 2>&1; then ok "ttyd $("$TTYDB" --version 2>&1 | head -1 | awk '{print $NF}') · $TTYDB"; else miss="$miss ttyd"; fi
 if [ -n "$NODEB" ] && "$NODEB" -e 'process.exit(0)' >/dev/null 2>&1; then ok "node $("$NODEB" -e 'process.stdout.write(process.version)') · $NODEB"; else miss="$miss node"; fi
 if [ -n "$miss" ]; then
-  if [ -z "$BREW_PREFIX" ]; then say "  Homebrew 가 없습니다. https://brew.sh 의 설치 한 줄을 먼저 돌려 주세요."; fi
-  die "없는 것:$miss → 터미널에서: brew install$miss  (설치 뒤 ./install.sh 를 다시 돌리세요)" 2
+  if [ -z "$BREW_PREFIX" ]; then say "$(t "  Homebrew 가 없습니다. https://brew.sh 의 설치 한 줄을 먼저 돌려 주세요." "  Homebrew is missing. Run the one-line installer from https://brew.sh first.")"; fi
+  die "$(t "없는 것:$miss → 터미널에서: brew install$miss  (설치 뒤 ./install.sh 를 다시 돌리세요)" "Missing:$miss → in Terminal: brew install$miss  (then run ./install.sh again)")" 2
 fi
 if [ -n "$CLAUDEB" ] && "$CLAUDEB" --version >/dev/null 2>&1; then ok "Claude Code $("$CLAUDEB" --version 2>/dev/null | head -1) · $CLAUDEB"
-else die "Claude Code 가 없습니다 → https://docs.claude.com/claude-code 의 설치 한 줄로 깐 뒤 다시 돌리세요(로그인은 첫 셀에서)" 2; fi
+else die "$(t "Claude Code 가 없습니다 → https://docs.claude.com/claude-code 의 설치 한 줄로 깐 뒤 다시 돌리세요(로그인은 첫 셀에서)" "Claude Code is missing → install it with the one-liner at https://docs.claude.com/claude-code and run this again (you sign in from the first cell)")" 2; fi
 # 포트를 다른 프로그램이 쓰고 있으면 여기서 멈춘다. 허브는 못 뜨는데 테일스케일 전달이 그 프로그램을 폰 주소로 열 수 있었다(이미 깔린 KKC CODE 허브면 그대로 간다)
 if [ "$SERVICES" = 1 ] && /usr/bin/nc -z -w 1 127.0.0.1 "$PORT" >/dev/null 2>&1; then
   if ! /usr/bin/curl -s -m 3 "http://127.0.0.1:$PORT/auth/status" 2>/dev/null | grep -q '"rpId"'; then
-    die "포트 $PORT 를 다른 프로그램이 쓰고 있습니다. 다른 포트로: KKC_PORT=9091 ./install.sh" 2
+    die "$(t "포트 $PORT 를 다른 프로그램이 쓰고 있습니다. 다른 포트로: KKC_PORT=9091 ./install.sh" "Port $PORT is used by another program. Use another port: KKC_PORT=9091 ./install.sh")" 2
   fi
 fi
 
 # ── 2. 파일 놓기 ─────────────────────────────────────────────────────────
-say "▶ 2/7 파일 놓기"
+say "$(t "▶ 2/7 파일 놓기" "▶ 2/7 Placing files")"
 MAP="$SRC/install-map.tsv"
-[ -s "$MAP" ] || die "놓을 자리 목록(install-map.tsv)이 없습니다. 받은 폴더가 온전한지 확인하세요" 2
+[ -s "$MAP" ] || die "$(t "놓을 자리 목록(install-map.tsv)이 없습니다. 받은 폴더가 온전한지 확인하세요" "The file map (install-map.tsv) is missing. Check that the downloaded folder is complete")" 2
 mkdir -p "$APP" "$SUP" "$LOGD" "$LA" && chmod 700 "$SUP" "$APP"   # ~/.local/bin 에는 아무것도 놓지 않는다(사용자 명령 자리를 덮지 않게) · 앱 폴더는 나만(계정 메일 · 기록 · 훅 열쇠가 든다)
 mkdir -p "$APP/paste" && chmod 700 "$APP/paste"
 n=0; bad=0; kept=0
 while IFS="$(printf '\t')" read -r pub dest; do
   case "$pub" in ''|'#'*) continue ;; esac
-  if [ ! -f "$SRC/$pub" ]; then warn "받은 폴더에 없음: $pub"; bad=$((bad + 1)); continue; fi
+  if [ ! -f "$SRC/$pub" ]; then warn "$(t "받은 폴더에 없음: $pub" "Not in the downloaded folder: $pub")"; bad=$((bad + 1)); continue; fi
   d="$HOME/$dest"; mkdir -p "$(dirname "$d")"
   # 사용자가 고쳐 쓰는 설정(규칙집 · 셀 명령 표 · 문구 가드 낱말 · 압축 문턱 둘): 다시 설치(업데이트)해도 덮지 않고 새 판은 옆에 .new 로 둔다
   case "$dest" in
     .kkc-code/RULEBOOK.md|.kkc-code/cell-commands.map|.kkc-code/wording-guard-terms.txt|.kkc-code/context-window-tokens|.kkc-code/context-checkpoint-tokens)
       if [ -f "$d" ] && ! cmp -s "$SRC/$pub" "$d"; then
-        if cp -p "$SRC/$pub" "$d.new"; then kept=$((kept + 1)); n=$((n + 1)); else warn "놓지 못함: $dest.new"; bad=$((bad + 1)); fi
+        if cp -p "$SRC/$pub" "$d.new"; then kept=$((kept + 1)); n=$((n + 1)); else warn "$(t "놓지 못함: $dest.new" "Couldn't place: $dest.new")"; bad=$((bad + 1)); fi
         continue
       fi ;;
   esac
-  cp -p "$SRC/$pub" "$d.kkc-new" && mv -f "$d.kkc-new" "$d" || { warn "놓지 못함: $dest"; bad=$((bad + 1)); continue; }
+  cp -p "$SRC/$pub" "$d.kkc-new" && mv -f "$d.kkc-new" "$d" || { warn "$(t "놓지 못함: $dest" "Couldn't place: $dest")"; bad=$((bad + 1)); continue; }
   case "$d" in *.sh|*.py|*.mjs|*.js) chmod 755 "$d" ;; esac
   n=$((n + 1))
 done < "$MAP"
-[ "$n" -gt 0 ] || die "놓은 파일이 0개. 판정할 수 없습니다(목록 형식 확인)" 2
-mkdir -p "$APP/hub" && cp -R "$SRC/hub/." "$APP/hub/" && ok "허브 화면 → ~/.kkc-code/hub" || die "허브 화면을 놓지 못했습니다(~/.kkc-code/hub)"
+[ "$n" -gt 0 ] || die "$(t "놓은 파일이 0개. 판정할 수 없습니다(목록 형식 확인)" "0 files placed. Can't tell what went wrong (check the map format)")" 2
+mkdir -p "$APP/hub" && cp -R "$SRC/hub/." "$APP/hub/" && ok "$(t "허브 화면 → ~/.kkc-code/hub" "Hub screens → ~/.kkc-code/hub")" || die "$(t "허브 화면을 놓지 못했습니다(~/.kkc-code/hub)" "Couldn't place the hub screens (~/.kkc-code/hub)")"
 # 놓지 못한 파일이 있으면 여기서 멈춘다. 예전엔 경고만 하고 서비스까지 올린 뒤 「끝났습니다」라고 했다(빠진 파일로 허브 · 훅이 조용히 안 돈다)
-[ "$bad" = 0 ] && ok "파일 ${n}개" || die "파일 ${bad}개를 놓지 못해 설치를 멈춥니다(위 줄). 받은 폴더가 온전한지 · 디스크 여유를 확인한 뒤 다시 돌리세요"
-if [ "$kept" -gt 0 ]; then ok "고쳐 쓰던 설정 ${kept}개는 그대로 둠(새 판은 같은 자리에 .new)"; fi
+[ "$bad" = 0 ] && ok "$(t "파일 ${n}개" "${n} files")" || die "$(t "파일 ${bad}개를 놓지 못해 설치를 멈춥니다(위 줄). 받은 폴더가 온전한지 · 디스크 여유를 확인한 뒤 다시 돌리세요" "Stopping: ${bad} files couldn't be placed (see above). Check the downloaded folder and free disk space, then run again")"
+if [ "$kept" -gt 0 ]; then ok "$(t "고쳐 쓰던 설정 ${kept}개는 그대로 둠(새 판은 같은 자리에 .new)" "Kept ${kept} settings you edited (the new version is next to each as .new)")"; fi
 # 대화가 꽉 차기 직전에 「작업 메모부터 남기라」고 알리는 훅을 켠다(처음 설치만 · 끄려면 이 파일을 지운다)
-if [ ! -e "$APP/context-warn.enabled" ] && [ ! -e "$APP/context-warn.off" ]; then touch "$APP/context-warn.enabled" && ok "대화가 꽉 차기 직전 작업 메모 알림 켬(끄려면 ~/.kkc-code/context-warn.off 를 만들고 context-warn.enabled 를 지움)"; fi
+if [ ! -e "$APP/context-warn.enabled" ] && [ ! -e "$APP/context-warn.off" ]; then touch "$APP/context-warn.enabled" && ok "$(t "대화가 꽉 차기 직전 작업 메모 알림 켬(끄려면 ~/.kkc-code/context-warn.off 를 만들고 context-warn.enabled 를 지움)" "Turned on the work-note reminder before the context fills up (to turn it off, create ~/.kkc-code/context-warn.off and delete context-warn.enabled)")"; fi
 
 # ── 3. 하네스(~/.claude) ─────────────────────────────────────────────────
-say "▶ 3/7 하네스(~/.claude)"
+say "$(t "▶ 3/7 하네스(~/.claude)" "▶ 3/7 Harness (~/.claude)")"
 mkdir -p "$HOME/.claude/skills"
 for sk in "$SRC"/harness/skills/*/; do
   nm="$(basename "$sk")"
-  if [ -e "$HOME/.claude/skills/$nm" ]; then warn "스킬 $nm 은 이미 있어 그대로 둠"
-  else cp -R "$sk" "$HOME/.claude/skills/$nm" && ok "스킬 $nm"; fi
+  if [ -e "$HOME/.claude/skills/$nm" ]; then warn "$(t "스킬 $nm 은 이미 있어 그대로 둠" "Skill $nm already exists, left as is")"
+  else cp -R "$sk" "$HOME/.claude/skills/$nm" && ok "$(t "스킬 $nm" "Skill $nm")"; fi
 done
 CM="$HOME/.claude/CLAUDE.md"; LINE="@~/.kkc-code/CLAUDE.md"
-if [ ! -f "$CM" ]; then printf '%s\n' "$LINE" > "$CM" && ok "~/.claude/CLAUDE.md 를 만들어 KKC CODE 헌장을 부름"
-elif grep -qxF "$LINE" "$CM"; then ok "~/.claude/CLAUDE.md 는 이미 헌장을 부름"
-elif ask "이미 있는 ~/.claude/CLAUDE.md 끝에 KKC CODE 헌장을 부르는 한 줄($LINE)을 더할까요?"; then
-  cp -p "$CM" "$CM.bak-kkc-$STAMP" && printf '\n%s\n' "$LINE" >> "$CM" && ok "한 줄 더함(백업 CLAUDE.md.bak-kkc-$STAMP)"
-else warn "더하지 않음. 쓰려면 ~/.claude/CLAUDE.md 에 $LINE 한 줄을 직접 넣으세요"; fi
+if [ ! -f "$CM" ]; then printf '%s\n' "$LINE" > "$CM" && ok "$(t "~/.claude/CLAUDE.md 를 만들어 KKC CODE 헌장을 부름" "Created ~/.claude/CLAUDE.md that loads the KKC CODE charter")"
+elif grep -qxF "$LINE" "$CM"; then ok "$(t "~/.claude/CLAUDE.md 는 이미 헌장을 부름" "~/.claude/CLAUDE.md already loads the charter")"
+elif ask "$(t "이미 있는 ~/.claude/CLAUDE.md 끝에 KKC CODE 헌장을 부르는 한 줄($LINE)을 더할까요?" "Add one line ($LINE) to the end of your existing ~/.claude/CLAUDE.md to load the KKC CODE charter?")"; then
+  cp -p "$CM" "$CM.bak-kkc-$STAMP" && printf '\n%s\n' "$LINE" >> "$CM" && ok "$(t "한 줄 더함(백업 CLAUDE.md.bak-kkc-$STAMP)" "Added the line (backup CLAUDE.md.bak-kkc-$STAMP)")"
+else warn "$(t "더하지 않음. 쓰려면 ~/.claude/CLAUDE.md 에 $LINE 한 줄을 직접 넣으세요" "Not added. To use it, add the line $LINE to ~/.claude/CLAUDE.md yourself")"; fi
 ST="$HOME/.claude/settings.json"
-if [ -f "$ST" ] && ! cp -p "$ST" "$ST.bak-kkc-$STAMP"; then die "settings.json 백업을 만들지 못해 건드리지 않습니다(~/.claude 쓰기 권한 확인)"; fi
+if [ -f "$ST" ] && ! cp -p "$ST" "$ST.bak-kkc-$STAMP"; then die "$(t "settings.json 백업을 만들지 못해 건드리지 않습니다(~/.claude 쓰기 권한 확인)" "Couldn't back up settings.json, so it was left untouched (check write access to ~/.claude)")"; fi
 if "$PY" - "$SRC/harness/claude/hooks.json" "$ST" "$NODEB" "$APP" <<'PY'
 import json, os, sys
 tpl, st, node, app = sys.argv[1:5]
@@ -211,46 +237,46 @@ for ev, blks in want.items():
             H.setdefault(ev, []).append(nb); add += len(hs)
 after = {(ev, h.get("command")) for ev, bl in H.items() for b in bl for h in b.get("hooks", [])}
 if after == before and os.path.isfile(st):
-    print("  ✅ 훅은 이미 다 있음(settings.json 은 그대로)"); sys.exit(3)
+    print("  ✅ Hooks already in place (settings.json unchanged)" if os.environ.get("KKC_EN") == "1" else "  ✅ 훅은 이미 다 있음(settings.json 은 그대로)"); sys.exit(3)
 real = os.path.realpath(st)   # 다른 곳(dotfiles 등)을 가리키는 바로가기면 그 파일에 쓴다(바로가기를 보통 파일로 바꾸지 않게)
 tmp = real + ".kkc-new"
 json.dump(d, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 json.load(open(tmp, encoding="utf-8"))
 if os.path.exists(real): os.chmod(tmp, os.stat(real).st_mode & 0o777)   # 원래 권한 그대로(0600 이던 것을 644 로 만들지 않게)
 os.replace(tmp, real)
-print("  ✅ 훅 %d줄 더함(있던 것은 그대로 · 같은 줄은 다시 안 넣음)" % add)
+print(("  ✅ Added %d hook entries (existing ones kept · no duplicates)" if os.environ.get("KKC_EN") == "1" else "  ✅ 훅 %d줄 더함(있던 것은 그대로 · 같은 줄은 다시 안 넣음)") % add)
 PY
 then :
 else
   _hrc=$?
   if [ "$_hrc" = 3 ]; then rm -f "$ST.bak-kkc-$STAMP"   # 바뀐 것이 없으면 백업도 남기지 않는다(다시 설치할 때마다 쌓이지 않게)
-  else die "settings.json 에 훅을 넣지 못했습니다(백업 그대로). JSON 형식을 확인하세요"; fi
+  else die "$(t "settings.json 에 훅을 넣지 못했습니다(백업 그대로). JSON 형식을 확인하세요" "Couldn't add the hooks to settings.json (backup kept). Check the JSON")"; fi
 fi
 
 # ── 4. 푸시(폰 알림) 준비 ─────────────────────────────────────────────────
-say "▶ 4/7 폰 알림 준비"
+say "$(t "▶ 4/7 폰 알림 준비" "▶ 4/7 Phone notifications")"
 PD="$SUP/push"; mkdir -p "$PD/secrets" && chmod 700 "$PD/secrets"
 if [ ! -f "$PD/package.json" ]; then printf '{"name":"kkc-push","private":true,"dependencies":{"web-push":"3.6.7"}}\n' > "$PD/package.json"; fi
 NPMB="$(dirname "$NODEB")/npm"
-if [ "${KKC_NPM:-}" = "none" ]; then warn "알림 꾸러미 받기 건너뜀(시험)"
-elif [ -d "$PD/node_modules/web-push" ]; then ok "알림 꾸러미 있음"
-elif [ -x "$NPMB" ] && (cd "$PD" && PATH="$(dirname "$NODEB"):$PATH" "$NPMB" install --no-audit --no-fund --silent >/dev/null 2>&1); then ok "알림 꾸러미(web-push) 받음"   # npm 은 「#!/usr/bin/env node」라 node 폴더가 PATH 에 있어야 돈다(새 사용자 PATH 엔 Homebrew 가 없다)
-else warn "알림 꾸러미를 받지 못함. 폰 알림만 꺼진 채 돕니다(인터넷 연결 뒤 ./install.sh 를 다시 돌리면 받습니다)"; fi
+if [ "${KKC_NPM:-}" = "none" ]; then warn "$(t "알림 꾸러미 받기 건너뜀(시험)" "Skipped the notification package (test)")"
+elif [ -d "$PD/node_modules/web-push" ]; then ok "$(t "알림 꾸러미 있음" "Notification package present")"
+elif [ -x "$NPMB" ] && (cd "$PD" && PATH="$(dirname "$NODEB"):$PATH" "$NPMB" install --no-audit --no-fund --silent >/dev/null 2>&1); then ok "$(t "알림 꾸러미(web-push) 받음" "Installed the notification package (web-push)")"   # npm 은 「#!/usr/bin/env node」라 node 폴더가 PATH 에 있어야 돈다(새 사용자 PATH 엔 Homebrew 가 없다)
+else warn "$(t "알림 꾸러미를 받지 못함. 폰 알림만 꺼진 채 돕니다(인터넷 연결 뒤 ./install.sh 를 다시 돌리면 받습니다)" "Couldn't install the notification package. Everything works except phone notifications (run ./install.sh again when online)")"; fi
 if [ ! -s "$PD/secrets/vapid.json" ] && [ -d "$PD/node_modules/web-push" ]; then
   (cd "$PD" && "$NODEB" -e 'const k=require("web-push").generateVAPIDKeys();require("fs").writeFileSync("secrets/vapid.json",JSON.stringify(k),{mode:0o600})') \
-    && ok "알림 열쇠를 만듦(이 맥에만 둠)" || warn "알림 열쇠를 만들지 못함"
+    && ok "$(t "알림 열쇠를 만듦(이 맥에만 둠)" "Created notification keys (kept on this Mac)")" || warn "$(t "알림 열쇠를 만들지 못함" "Couldn't create notification keys")"
 fi
 # 훅 ↔ 허브 열쇠: 셀의 훅(상태 · 답 대기 · 폰 알림)이 허브에 보낼 때 대는 값. 없으면 훅이 아무것도 안 보내 셀 상태 · 알림이 모두 멈춘다.
 #   훅은 ~/.kkc-code/webterm-push-token.txt 하나를 읽고, 허브는 상태용(같은 파일)과 알림용(push/secrets/push-token.txt)을 따로 본다 → 같은 값을 두 자리에.
 #   이미 있으면 그 값을 그대로 쓴다(다시 설치해도 바뀌지 않게) · 값은 화면에 찍지 않는다.
 TOKF="$APP/webterm-push-token.txt"; PTOKF="$PD/secrets/push-token.txt"
 if [ -s "$TOKF" ]; then HTOK="$(head -n 1 "$TOKF")"; elif [ -s "$PTOKF" ]; then HTOK="$(head -n 1 "$PTOKF")"; else HTOK="$("$PY" -c 'import secrets; print(secrets.token_hex(24))')"; fi
-if [ -n "$HTOK" ] && (umask 077; printf '%s\n' "$HTOK" > "$TOKF" && printf '%s\n' "$HTOK" > "$PTOKF") && chmod 600 "$TOKF" "$PTOKF"; then ok "훅 ↔ 허브 열쇠(이 맥에만 둠)"
-else die "훅 ↔ 허브 열쇠를 만들지 못했습니다. 셀 상태 · 알림이 돌지 않습니다"; fi
+if [ -n "$HTOK" ] && (umask 077; printf '%s\n' "$HTOK" > "$TOKF" && printf '%s\n' "$HTOK" > "$PTOKF") && chmod 600 "$TOKF" "$PTOKF"; then ok "$(t "훅 ↔ 허브 열쇠(이 맥에만 둠)" "Hook ↔ hub key (kept on this Mac)")"
+else die "$(t "훅 ↔ 허브 열쇠를 만들지 못했습니다. 셀 상태 · 알림이 돌지 않습니다" "Couldn't create the hook ↔ hub key. Cell status and notifications won't work")"; fi
 unset HTOK
 
 # ── 5. 접속 주소(이 맥 · 폰) ──────────────────────────────────────────────
-say "▶ 5/7 접속 주소"
+say "$(t "▶ 5/7 접속 주소" "▶ 5/7 Address")"
 ORIGIN_LOCAL="http://localhost:$PORT"; ALLOW="$ORIGIN_LOCAL"; RPID="localhost"; WAO="$ORIGIN_LOCAL"; PHONE=""
 # 다시 설치(업데이트)는 원래 주소를 그대로 둔다. 패스키는 그 주소(RP ID)에 묶여 있어, 테일스케일이 잠깐 꺼진 때 다시 설치하면 이 맥 주소로 바뀌어 잠겼다.
 #   패스키가 이미 있고 같은 포트일 때만(아직 등록 전이면 새로 정한다) · 바꾸려면 --readdress
@@ -273,34 +299,34 @@ if [ -z "$TS" ]; then TS="$(pick "$(command -v tailscale 2>/dev/null)" /Applicat
 if [ -n "$KEEPADDR" ]; then
   ALLOW="$(printf '%s' "$KEEPADDR" | cut -f1)"; RPID="$(printf '%s' "$KEEPADDR" | cut -f2)"; WAO="$(printf '%s' "$KEEPADDR" | cut -f3)"
   case "$WAO" in https://*) PHONE="$WAO" ;; esac
-  ok "접속 주소는 그대로 ${PHONE:-$ORIGIN_LOCAL}(바꾸려면 ./install.sh --readdress)"
+  ok "$(t "접속 주소는 그대로 ${PHONE:-$ORIGIN_LOCAL}(바꾸려면 ./install.sh --readdress)" "Address kept: ${PHONE:-$ORIGIN_LOCAL} (to change it: ./install.sh --readdress)")"
 elif [ "$SERVICES" = 1 ] && [ -n "$TS" ]; then
   DNS="$("$TS" status --json 2>/dev/null | "$PY" -c 'import json,sys
 try:
     s = json.load(sys.stdin)["Self"]; print(s["DNSName"].rstrip(".") if s.get("Online") else "")
 except Exception: print("")' 2>/dev/null)"
-  if [ -n "$DNS" ] && ask "테일스케일이 있습니다. 폰에서도 열 수 있게 https://$DNS:$TS_PORT 를 켤까요?"; then
+  if [ -n "$DNS" ] && ask "$(t "테일스케일이 있습니다. 폰에서도 열 수 있게 https://$DNS:$TS_PORT 를 켤까요?" "Tailscale found. Turn on https://$DNS:$TS_PORT so you can open it from your phone too?")"; then
     if "$TS" serve --bg --https="$TS_PORT" "http://127.0.0.1:$PORT" >/dev/null 2>&1; then
       PHONE="https://$DNS:$TS_PORT"; ALLOW="$PHONE,$ORIGIN_LOCAL"; RPID="$DNS"; WAO="$PHONE"
-      ok "폰 주소 $PHONE"
-    else warn "테일스케일 https 를 켜지 못함(관리 화면의 HTTPS 인증서 켜기가 필요할 수 있음). 이 맥에서만 엽니다"; fi
-  else warn "폰 연결은 건너뜀. 이 맥에서만 엽니다(나중에 폰을 더하려면 ./install.sh --readdress)"; fi
-else ok "이 맥 주소 $ORIGIN_LOCAL(폰 연결은 건너뜀 · 나중에 폰을 더하려면 테일스케일을 켠 뒤 ./install.sh --readdress)"; fi
+      ok "$(t "폰 주소 $PHONE" "Phone address $PHONE")"
+    else warn "$(t "테일스케일 https 를 켜지 못함(관리 화면의 HTTPS 인증서 켜기가 필요할 수 있음). 이 맥에서만 엽니다" "Couldn't turn on Tailscale https (you may need to enable HTTPS certificates in the admin console). Opening on this Mac only")"; fi
+  else warn "$(t "폰 연결은 건너뜀. 이 맥에서만 엽니다(나중에 폰을 더하려면 ./install.sh --readdress)" "Skipped phone access. Opening on this Mac only (to add a phone later: ./install.sh --readdress)")"; fi
+else ok "$(t "이 맥 주소 $ORIGIN_LOCAL(폰 연결은 건너뜀 · 나중에 폰을 더하려면 테일스케일을 켠 뒤 ./install.sh --readdress)" "This Mac's address $ORIGIN_LOCAL (phone access skipped · to add a phone later, turn on Tailscale and run ./install.sh --readdress)")"; fi
 
 # 주소를 다시 정해(--readdress) 패스키 주소(RP ID)가 바뀌면 옛 패스키는 새 주소에서 안 맞는다. 옆으로 옮겨 두고 새 주소로 다시 등록받는다
 #   (나중에 폰을 더하는 길 · 등록은 설치 화면의 일회용 주소로만 받으니 그사이 남이 먼저 등록하지 못한다)
 if [ "$READDR" = 1 ] && [ -n "$OLDRPID" ] && [ "$OLDRPID" != "$RPID" ] && [ -s "$SUP/webterm-passkey.json" ]; then
   if mv "$SUP/webterm-passkey.json" "$SUP/webterm-passkey.json.bak-readdress-$STAMP"; then
-    warn "접속 주소가 바뀌어($OLDRPID → $RPID) 패스키를 새 주소로 다시 등록합니다(옛 패스키는 webterm-passkey.json.bak-readdress-$STAMP 로 옮겨 둠)"
-  else die "옛 패스키를 옮기지 못해 주소를 바꾸지 않습니다"; fi
+    warn "$(t "접속 주소가 바뀌어($OLDRPID → $RPID) 패스키를 새 주소로 다시 등록합니다(옛 패스키는 webterm-passkey.json.bak-readdress-$STAMP 로 옮겨 둠)" "The address changed ($OLDRPID → $RPID), so you'll register your passkey again for the new address (the old one was moved to webterm-passkey.json.bak-readdress-$STAMP)")"
+  else die "$(t "옛 패스키를 옮기지 못해 주소를 바꾸지 않습니다" "Couldn't move the old passkey, so the address is not changed")"; fi
 fi
 
 # ── 6. 서비스 ───────────────────────────────────────────────────────────
-say "▶ 6/7 서비스"
+say "$(t "▶ 6/7 서비스" "▶ 6/7 Services")"
 SRV="$SUP/webterm-keys.py"; RUNNER="$SUP/claude-webterm.sh"
-for f in "$SRV" "$RUNNER" "$SUP/wt-fileproxy.py"; do [ -f "$f" ] || die "놓였어야 할 파일이 없습니다: $f" 2; done
+for f in "$SRV" "$RUNNER" "$SUP/wt-fileproxy.py"; do [ -f "$f" ] || die "$(t "놓였어야 할 파일이 없습니다: $f" "A file that should have been placed is missing: $f")" 2; done
 BASEPATH="$HOME/.local/bin:$(dirname "$NODEB"):$(dirname "$TMUXB"):/usr/bin:/bin:/usr/sbin:/sbin"
-"$PY" - "$LA" "$L_HUB" "$L_TERM" "$PY" "$SRV" "$RUNNER" "$HOME" "$BASEPATH" "$LOGD" "$SUP" "$APP" "$PORT" "$TMUXB" "$TTYDB" "$CLAUDEB" "$ALLOW" "$RPID" "$WAO" <<'PY' || die "서비스 설정 파일을 만들지 못했습니다"
+"$PY" - "$LA" "$L_HUB" "$L_TERM" "$PY" "$SRV" "$RUNNER" "$HOME" "$BASEPATH" "$LOGD" "$SUP" "$APP" "$PORT" "$TMUXB" "$TTYDB" "$CLAUDEB" "$ALLOW" "$RPID" "$WAO" <<'PY' || die "$(t "서비스 설정 파일을 만들지 못했습니다" "Couldn't create the service files")"
 import os, plistlib, sys
 la, lh, lt, py, srv, runner, home, path, logd, sup, app, port, tmux, ttyd, claude, allow, rpid, wao = sys.argv[1:19]
 common = {"HOME": home, "PATH": path, "LANG": "en_US.UTF-8", "WT_PASTE_DIR": os.path.join(app, "paste")}
@@ -318,36 +344,36 @@ def put(label, args, env, log):
 put(lh, [py, srv], hub_env, "webhub.log")
 put(lt, ["/bin/bash", runner], term_env, "webterm.log")
 PY
-ok "서비스 설정 둘($L_HUB · $L_TERM)"
+ok "$(t "서비스 설정 둘($L_HUB · $L_TERM)" "Two service files ($L_HUB · $L_TERM)")"
 GUI=1
 if [ "$SERVICES" = 1 ] && ! "$LAUNCHCTL" print "gui/$(id -u)" >/dev/null 2>&1; then
-  GUI=0; warn "이 맥 화면에 로그인한 세션이 아니라(ssh 등) 서비스를 올리지 못합니다. 화면에서 로그인한 뒤 터미널에서 ./install.sh 를 다시 돌리세요(설정 파일은 놓아 둠)"
+  GUI=0; warn "$(t "이 맥 화면에 로그인한 세션이 아니라(ssh 등) 서비스를 올리지 못합니다. 화면에서 로그인한 뒤 터미널에서 ./install.sh 를 다시 돌리세요(설정 파일은 놓아 둠)" "Not in a session logged in at this Mac's screen (ssh, etc.), so services can't start. Log in at the screen and run ./install.sh again in Terminal (the service files are in place)")"
 fi
 if [ "$SERVICES" = 1 ] && [ "$GUI" = 1 ]; then
   for L in "$L_TERM" "$L_HUB"; do
     "$LAUNCHCTL" bootout "gui/$(id -u)/$L" >/dev/null 2>&1 || true
-    if "$LAUNCHCTL" bootstrap "gui/$(id -u)" "$LA/$L.plist" >/dev/null 2>&1; then ok "올림 · $L"; else warn "올리지 못함 · $L(기록: $LOGD)"; fi
+    if "$LAUNCHCTL" bootstrap "gui/$(id -u)" "$LA/$L.plist" >/dev/null 2>&1; then ok "$(t "올림 · $L" "Started · $L")"; else warn "$(t "올리지 못함 · $L(기록: $LOGD)" "Couldn't start · $L (logs: $LOGD)")"; fi
   done
   up=0
   for i in $(seq 1 "$WAIT"); do
     if /usr/bin/curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/auth/status" 2>/dev/null | grep -q '^200$'; then up=1; break; fi
     sleep 0.5
   done
-  [ "$up" = 1 ] && ok "허브 응답 · http://127.0.0.1:$PORT" || warn "허브가 20초 안에 답하지 않음. $LOGD/webhub.log 를 보세요"
+  [ "$up" = 1 ] && ok "$(t "허브 응답 · http://127.0.0.1:$PORT" "Hub responds · http://127.0.0.1:$PORT")" || warn "$(t "허브가 20초 안에 답하지 않음. $LOGD/webhub.log 를 보세요" "The hub didn't respond within 20 seconds. See $LOGD/webhub.log")"
   # 첫 패스키 등록 창(15분): 일회용 번호를 표식에 적고, 번호가 든 주소는 맨 끝에 이 화면에만 찍는다(같은 네트워크의 다른 기기가 먼저 등록하지 못하게)
   if [ ! -f "$SUP/webterm-passkey.json" ]; then
-    if REGCODE="$("$PY" "$APP/reg-open.py" --code-only 2>/dev/null)" && [ -n "$REGCODE" ]; then ok "첫 패스키 등록 창을 열어 둠(15분 · 맨 끝에 나오는 주소로)"
-    else REGCODE=""; warn "첫 패스키 등록 창을 열지 못함. 끝난 뒤 python3 ~/.kkc-code/reg-open.py 를 돌리세요"; fi
+    if REGCODE="$("$PY" "$APP/reg-open.py" --code-only 2>/dev/null)" && [ -n "$REGCODE" ]; then ok "$(t "첫 패스키 등록 창을 열어 둠(15분 · 맨 끝에 나오는 주소로)" "Opened first-passkey registration (15 minutes · use the link shown at the end)")"
+    else REGCODE=""; warn "$(t "첫 패스키 등록 창을 열지 못함. 끝난 뒤 python3 ~/.kkc-code/reg-open.py 를 돌리세요" "Couldn't open first-passkey registration. Afterwards, run python3 ~/.kkc-code/reg-open.py")"; fi
   fi
-elif [ "$SERVICES" = 0 ]; then warn "서비스 등록 건너뜀(--no-services)"; fi
+elif [ "$SERVICES" = 0 ]; then warn "$(t "서비스 등록 건너뜀(--no-services)" "Skipped services (--no-services)")"; fi
 
 # ── 7. 미리보기 폴더 허락(바탕화면 · 문서 · 다운로드 · 외장 디스크) ───────────────────
-say "▶ 7/7 미리보기 폴더 허락"
-if [ "$SERVICES" = 1 ] && [ "$GUI" = 0 ]; then warn "건너뜀. 허락 창은 화면 로그인 세션에서만 뜹니다"
+say "$(t "▶ 7/7 미리보기 폴더 허락" "▶ 7/7 Preview folder access")"
+if [ "$SERVICES" = 1 ] && [ "$GUI" = 0 ]; then warn "$(t "건너뜀. 허락 창은 화면 로그인 세션에서만 뜹니다" "Skipped. Permission prompts only appear in a session logged in at the screen")"
 elif [ "$SERVICES" = 1 ]; then
   for i in $(seq 1 "$WAIT"); do "$TMUXB" -L claude-web has-session -t claude >/dev/null 2>&1 && break; sleep 0.5; done
   if "$TMUXB" -L claude-web has-session -t claude >/dev/null 2>&1; then
-    say "  맥 화면에 「tmux 이(가) … 폴더에 접근하려고 합니다」 창이 차례로 뜨면 「허용」을 눌러 주세요."
+    say "$(t "  맥 화면에 「tmux 이(가) … 폴더에 접근하려고 합니다」 창이 차례로 뜨면 「허용」을 눌러 주세요." "  When prompts like “tmux would like to access files in …” appear on the Mac's screen, click Allow.")"
     T="$(mktemp -d /tmp/kkc-tcc.XXXXXX)"
     set -- "$HOME/Desktop" "$HOME/Documents" "$HOME/Downloads"
     /sbin/mount 2>/dev/null | grep -v -e nobrowse -e quarantine | sed -n 's/^.* on \(\/Volumes\/.*\) (.*$/\1/p' > "$T/vols"   # 외장 디스크는 mount 출력에서(디스크를 직접 열면 터미널에도 허락 창이 뜬다)
@@ -360,23 +386,23 @@ elif [ "$SERVICES" = 1 ]; then
       for i in $(seq 1 120); do [ -f "$out" ] || [ -f "$out.err" ] && break; sleep 0.5; done
       case "$d" in "$HOME/Desktop") k=desktop ;; "$HOME/Documents") k=documents ;; "$HOME/Downloads") k=downloads ;; *) k="vol:$(basename "$d")" ;; esac
       if [ -f "$out" ]; then TST="$TST$k=ok\n"; else TST="$TST$k=no\n"; fi
-      if [ -f "$out" ]; then ok "허락됨 · $d"; else warn "아직 허락 안 됨 · $d(시스템 설정 › 개인정보 보호 및 보안 › 파일 및 폴더 에서 tmux 를 켜거나, 허브 설정 › 미리보기 폴더 허락 › 다시 받기)"; fi
+      if [ -f "$out" ]; then ok "$(t "허락됨 · $d" "Allowed · $d")"; else warn "$(t "아직 허락 안 됨 · $d(시스템 설정 › 개인정보 보호 및 보안 › 파일 및 폴더 에서 tmux 를 켜거나, 허브 설정 › 미리보기 폴더 허락 › 다시 받기)" "Not allowed yet · $d (turn on tmux in System Settings › Privacy & Security › Files and Folders, or hub Settings › Preview folder access › Ask again)")"; fi
     done
     rm -rf "$T"
     printf '%b' "$TST" | "$PY" -c 'import json, os, sys, time
 p = sys.argv[1]
 d = {"ts": int(time.time()), "dirs": dict(l.split("=", 1) for l in sys.stdin.read().splitlines() if "=" in l)}
-json.dump(d, open(p + ".tmp", "w"), ensure_ascii=False); os.replace(p + ".tmp", p)' "$SUP/tcc-status.json" && ok "허브 설정의 「미리보기 폴더 허락」에 결과를 적음"
-    say "  (선택) 모든 폴더를 묻지 않고 열려면 시스템 설정 › 개인정보 보호 및 보안 › 전체 디스크 접근 에 $TMUXB 를 더하세요."
-  else warn "셀 터미널(tmux)이 아직 안 떠서 건너뜀. 첫 셀이 뜬 뒤 허브 설정 › 미리보기 폴더 허락 › 다시 받기"; fi
-else warn "건너뜀(--no-services)"; fi
+json.dump(d, open(p + ".tmp", "w"), ensure_ascii=False); os.replace(p + ".tmp", p)' "$SUP/tcc-status.json" && ok "$(t "허브 설정의 「미리보기 폴더 허락」에 결과를 적음" "Saved the result to hub Settings › Preview folder access")"
+    say "$(t "  (선택) 모든 폴더를 묻지 않고 열려면 시스템 설정 › 개인정보 보호 및 보안 › 전체 디스크 접근 에 $TMUXB 를 더하세요." "  (Optional) To open every folder without asking, add $TMUXB to System Settings › Privacy & Security › Full Disk Access.")"
+  else warn "$(t "셀 터미널(tmux)이 아직 안 떠서 건너뜀. 첫 셀이 뜬 뒤 허브 설정 › 미리보기 폴더 허락 › 다시 받기" "Skipped because the cell terminal (tmux) isn't up yet. Once the first cell is up: hub Settings › Preview folder access › Ask again")"; fi
+else warn "$(t "건너뜀(--no-services)" "Skipped (--no-services)")"; fi
 
 say ""
 OPENURL="${PHONE:-$ORIGIN_LOCAL}"
 if [ -n "$REGCODE" ]; then
-  say "끝났습니다. 15분 안에 이 주소를 브라우저로 여세요(첫 패스키 등록 · 이 화면에만 나오는 일회용 주소):"
+  say "$(t "끝났습니다. 15분 안에 이 주소를 브라우저로 여세요(첫 패스키 등록 · 이 화면에만 나오는 일회용 주소):" "Done. Open this link in a browser within 15 minutes (first passkey registration · a one-time link shown only here):")"
   say "  $OPENURL/#reg=$REGCODE"
-  say "  15분이 지났으면 python3 ~/.kkc-code/reg-open.py 로 새 주소를 받습니다. 등록한 뒤로는 $OPENURL 로 엽니다."
-else say "끝났습니다. 브라우저로 여세요: $OPENURL"; fi
-[ -n "$PHONE" ] && say "  폰에서도 같은 주소($PHONE)를 열고 홈 화면에 추가하세요."
-say "  처음엔 패스키(지문 · 얼굴)를 등록합니다. 그 뒤 첫 셀에서 Claude 로그인을 마치면 됩니다."
+  say "$(t "  15분이 지났으면 python3 ~/.kkc-code/reg-open.py 로 새 주소를 받습니다. 등록한 뒤로는 $OPENURL 로 엽니다." "  If 15 minutes have passed, get a new link with python3 ~/.kkc-code/reg-open.py. After registering, open $OPENURL.")"
+else say "$(t "끝났습니다. 브라우저로 여세요: $OPENURL" "Done. Open in a browser: $OPENURL")"; fi
+[ -n "$PHONE" ] && say "$(t "  폰에서도 같은 주소($PHONE)를 열고 홈 화면에 추가하세요." "  On your phone, open the same address ($PHONE) and add it to the home screen.")"
+say "$(t "  처음엔 패스키(지문 · 얼굴)를 등록합니다. 그 뒤 첫 셀에서 Claude 로그인을 마치면 됩니다." "  First you register a passkey (fingerprint · face). Then finish the Claude sign-in in the first cell.")"

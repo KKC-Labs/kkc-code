@@ -21,7 +21,7 @@ and keep long work going across compactions and restarts with a work note.</p>
 
 > No KKC CODE account and no server to rent. Install it on your Mac and use your existing Claude Code login. MIT.
 >
-> Screens follow your browser language (English or Korean). A few deeper settings screens and the installer messages are still in Korean.
+> Screens follow your browser language (English or Korean), and the installer follows your Mac's language. A few deeper settings screens are still in Korean.
 
 ## Who it's for
 
@@ -126,7 +126,7 @@ Try it: ask the first cell "Suggest two names for a to-do app and ask me which o
 |---|---|
 | A required program is missing | Run the `brew install …` the installer shows, then install again |
 | The port is used by another program | `KKC_PORT=9091 ./install.sh` |
-| The page doesn't open | Check "허브 응답" (hub response) in the installer output and `~/Library/Logs/kkc-code/webhub.log` |
+| The page doesn't open | Check "Hub responds" in the installer output and `~/Library/Logs/kkc-code/webhub.log` |
 | The registration link expired | On the Mac: `python3 ~/.kkc-code/reg-open.py` |
 | No phone address, or adding a phone later | Check Tailscale is connected and HTTPS certificates are enabled in its admin console, then run `./install.sh --readdress`. If the address changes, register your passkey again with the new link the installer shows (the old passkey is moved aside) |
 | No phone notifications | Settings → Display & notifications → Push notifications, the phone's notification permission, Do Not Disturb |
