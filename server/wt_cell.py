@@ -238,3 +238,43 @@ def _relay_of(name):
     except Exception: pass
     return None
 def _relay_active(name): return _relay_of(name) is not None
+
+
+_WN_MAX = 65536
+
+
+def _worknote():
+    try:
+        r = subprocess.run([TMUX, "-L", SOCK, "display-message", "-p", "-t", SESS + ":", "#{window_id}\t#{window_name}\t#{pane_current_path}"],
+                           capture_output=True, text=True, timeout=3)
+        wid, wname, cwd = (r.stdout.rstrip("\n").split("\t") + ["", "", ""])[:3]
+    except Exception:
+        return 503, {"err": "tmux"}
+    if not wid:
+        return 503, {"err": "tmux"}
+    n = re.sub(r"[ /]", "-", (wname or "").strip())[:80]
+    cand = []
+    if n and re.fullmatch(r"[\w.\-가-힣]+", n) and ".." not in n:
+        try:
+            for l in open(os.path.join(HOME, ".claude", "work-status", ".resolved-cell-" + n), encoding="utf-8"):
+                if l.startswith("WS_READ="):
+                    cand.append(l[8:].strip())
+        except OSError:
+            pass
+    if cwd:
+        cand.append(os.path.join(cwd, "WORK_STATUS.md"))
+    home = os.path.realpath(HOME)
+    for p in cand:
+        try:
+            rp = os.path.realpath(p)
+            if not rp.startswith(home + os.sep) or not rp.endswith(".md") or not os.path.isfile(rp):
+                continue
+            st = os.stat(rp)
+            with open(rp, "rb") as f:
+                raw = f.read(_WN_MAX)
+            return 200, {"name": wname, "path": rp.replace(home, "~", 1), "mtime": int(st.st_mtime), "size": st.st_size,
+                         "cut": 1 if st.st_size > _WN_MAX else 0,
+                         "text": raw.decode("utf-8", "ignore" if st.st_size > _WN_MAX else "replace")}   # 잘린 끝 글자가 깨진 글자(�)로 붙지 않게
+        except OSError:
+            continue
+    return 200, {"name": wname, "none": 1}

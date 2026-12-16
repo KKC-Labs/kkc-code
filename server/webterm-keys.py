@@ -9,10 +9,10 @@ from wt_base import (PORT, STATIC, TMUX, SOCK, SESS, AGENT, MACHINE, FONTFILE, C
 from wt_sid import (_sids_in_use, _tail_text, _win_sid_from_cmd, _resolve_win_sid, _best_win_sid, _sid_kind, _sid_headless, _pane_start_ts, _follow_continued, _agent_state_load, _sid_for_win)
 from wt_record import (_cell_record, _rec_wait, _newest_in_dir)
 from wt_tmux import (tmux)
-from wt_cell import (_cell_claude_start, _cell_sid, _PROF_DIR, _relay_load, _tgt_lock, _win_ident, _RL_FOLLOW)
+from wt_cell import (_cell_claude_start, _cell_sid, _PROF_DIR, _relay_load, _tgt_lock, _win_ident, _RL_FOLLOW, _worknote)
 from wt_acct import (MAP_LOCK, _PROF_LINKS, _prof_console, _acct_add_cancel, _acct_add_code, _acct_add_start, _acct_cache, _acct_plan, _acct_remove, _acct_switch, _arch_load, _arch_lock, _arch_save, _archived_labels, _auth_status_for, _bulk_live, _cell_pin, _list_profiles, _prof_active_label, _prof_config_dir, _prof_dir, _prof_login_info, _prof_meta, _prof_meta_path, _profile_email, _profile_org, _profile_org_name, _removed_load, _respawn_safety)
 from wt_credit import _credit_drop, _credit_info, _credit_login_code, _credit_login_start, _credit_set
-from wt_usage import (_usage, _usage_all, _usage_relogin_mark)
+from wt_usage import (_usage, _usage_all, _usage_relogin_mark, _sampler_kick)
 from wt_bulk import (_bulk_acct, _bulk_acct_ok, _bulk_boot_busy, _EFFORT_LV, _limit_buckets, _pick_do, _pick_nav, _pick_submit, _relay_get, _relay_held, _relay_list, _relay_return, _relay_tick, _relay_upd, _resv_armed, _resv_cancel, _resv_list, _resv_load, _RESV_LOCK, _resv_save, _resv_tick, _rl_pick_wait, _rl_when)
 from wt_media import (_file_diag, _file_serve, _fileroot, _fix_fname, _loc_blocked, _loc_blocked_real, _subpath, _tcc_guarded, _tmux_proxy, tcc_ask, tcc_fda_open, tcc_status)
 from wt_say import (_copy_mode_off, _ib_json, _ib_suggest, _input_box, _input_mode, _rl_modal, _say_long, _say_to, _TRUST_BLOCK, _trust_exit_armed, _unqueue, _WIN_MOVED, _win_name_ok)
@@ -2297,6 +2297,11 @@ def _scheduler():
             except Exception: pass
             try: _codex_resume_tick()
             except Exception: pass
+        if _fc % 25 == 7:
+            _sk = globals().get("_sampler_kick")
+            if _sk:
+                try: _sk()
+                except Exception: pass
         if _fc % 50 == 11:
             try: _ui_probe_tick()
             except Exception: pass
@@ -2568,7 +2573,7 @@ def _ttyd_connect(timeout=4):
 def _ttyd_up():
     try: _ttyd_connect(0.6).close(); return True
     except Exception: return False
-GATED_GET  = {"/cellload","/k","/win","/font","/layout","/agent-state","/say","/pick","/suggest","/health","/ops-log","/tf","/acct-bulk",
+GATED_GET  = {"/cellload","/worknote","/k","/win","/font","/layout","/agent-state","/say","/pick","/suggest","/health","/ops-log","/tf","/acct-bulk",
               "/git","/panic","/usage","/usage-all","/cellacct","/cell-archive","/cell-archived","/cell-restore","/cell-archive-forget","/clients","/tcc-status",
               "/push-dnd","/push-mute","/account","/files","/file","/revive","/cellmodel","/record",
               "/rescue-list","/rescue-rollback","/cell-restart","/version-info","/agents","/autocompact","/deploy-cert","/cell-health","/handoff","/cellbrowser","/ai-acct"}   # 신규 GET은 여기 추가만 하면 인증+CSRF 자동(중복 4항목 정리)
@@ -3661,6 +3666,9 @@ class H(BaseHTTPRequestHandler):
                 return self._done(_c, json.dumps(_b, ensure_ascii=False).encode())
             if u.path == "/usage":
                 return self._done(200, json.dumps(_usage()).encode())
+            if u.path == "/worknote":
+                _c, _b = _worknote()
+                return self._done(_c, json.dumps(_b, ensure_ascii=False).encode())
             if u.path == "/usage-all":
                 return self._done(200, json.dumps(_usage_all()).encode())
             if u.path == "/files":

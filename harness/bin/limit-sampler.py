@@ -406,6 +406,75 @@ def cmd_ready():
             print("      → %-11s %-9s 주간 %s%% · 5h %s%%" % (k["prof"], k["tier"], k["weekly"], k["session"]))
 
 
+_FC_OUT = os.path.join(WSDIR, ".limit-forecast.json")
+_FC_EVERY = 600
+_FC_WINDOW_H = 12.0
+_FC_MIN_H = 1.0       # 한 시간 넘게 지켜본 계정만
+_FC_TAIL = 4 * 1024 * 1024
+
+
+def forecast(force=False, now=None):
+    now = time.time() if now is None else now
+    try:
+        if not force and now - os.path.getmtime(_FC_OUT) < _FC_EVERY:
+            return None
+    except OSError:
+        pass
+    try:
+        with open(OUT, "rb") as f:
+            f.seek(0, 2); n = f.tell(); f.seek(max(0, n - _FC_TAIL))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    if n > _FC_TAIL:
+        lines = lines[1:]                 # 잘린 첫 줄은 버린다
+    cut = (now - _FC_WINDOW_H * 3600) * 1000
+    by, last = {}, {}
+    for l in lines:
+        try:
+            o = json.loads(l)
+        except Exception:
+            continue
+        fms = o.get("f") or 0
+        for L in o.get("L") or []:
+            if not L or L[0] != "weekly_all" or L[1] is None:
+                continue
+            p = o.get("p")
+            if fms >= cut:
+                by.setdefault(p, {})[fms] = L[1]      # 같은 fetchedAtMs 는 같은 관측
+            last[p] = (L[1], L[4] if len(L) > 4 else None)
+    out = {}
+    for p, (pct, rst) in last.items():
+        seen = by.get(p) or {}
+        fs = sorted(seen)
+        up = hrs = 0.0
+        for a, b in zip(fs, fs[1:]):
+            d = seen[b] - seen[a]
+            if d < 0:
+                continue                  # 리셋
+            up += d; hrs += (b - a) / 3600000.0
+        if hrs < _FC_MIN_H:
+            continue
+        rate = up / hrs
+        e = {"pct": pct, "rate": round(rate, 3), "rst": None}
+        try:
+            if rst:
+                e["rst"] = int(datetime.datetime.strptime(str(rst), "%Y-%m-%dT%H:%MZ").replace(tzinfo=datetime.timezone.utc).timestamp())
+        except Exception:
+            pass
+        if rate > 0.01 and pct < 100:
+            e["eta"] = int(now + (100 - pct) / rate * 3600)
+        out[p] = e
+    try:
+        tmp = _FC_OUT + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"ts": int(now), "p": out}, f)
+        os.replace(tmp, _FC_OUT)
+    except OSError:
+        return None
+    return out
+
+
 if __name__ == "__main__":
     a = sys.argv[1] if len(sys.argv) > 1 else ""
     if a == "--status":
@@ -422,6 +491,10 @@ if __name__ == "__main__":
         #   산출물로 판정하되, 그 산출물이 조건부면 판정 자체가 안 된다).
         try:
             open(os.path.join(WSDIR, ".limit-sampler.alive"), "w").write("%d %d\n" % (int(time.time()), n))
+        except Exception:
+            pass
+        try:
+            forecast()                    # 📉 10분에 한 번 주간 한도 소진 예측을 파일로(허브 사용량 화면)
         except Exception:
             pass
         if a == "-v":

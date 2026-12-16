@@ -385,6 +385,40 @@ def _usage_all_refresh():
     finally:
         _uall["refreshing"] = False
 
+_FC_F = os.path.join(HOME, ".claude", "work-status", ".limit-forecast.json")
+_FC_C = {"t": 0, "d": {}}
+
+
+def _fc_get(label):
+    try:
+        st = os.stat(_FC_F)
+        if time.time() - st.st_mtime > 1800:
+            return None
+        if _FC_C["t"] != st.st_mtime:
+            _FC_C["d"] = (json.load(open(_FC_F)) or {}).get("p") or {}
+            _FC_C["t"] = st.st_mtime
+        v = _FC_C["d"].get(label)
+        return dict(v) if isinstance(v, dict) else None
+    except Exception:
+        return None
+
+
+def _sampler_kick():
+    """📉 한도 표본기를 따로 돌리는 서비스가 없을 때(공개판) 허브가 몇 분에 한 번 돌린다 · 살아 있는 표본기(생존 표식 5분 안)가 있으면 안 돈다."""
+    try:
+        if time.time() - os.path.getmtime(os.path.join(HOME, ".claude", "work-status", ".limit-sampler.alive")) < 300:
+            return False
+    except OSError:
+        pass
+    for p in (os.path.join(HOME, ".kkc-code", "limit-sampler.py"), os.path.join(HOME, ".kkc-code", "limit-sampler.py")):
+        if os.path.isfile(p):
+            try:
+                subprocess.Popen(["/usr/bin/python3", p], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                return True
+            except OSError:
+                return False
+    return False
+
 def _usage_all():
     # 계정별로 두 소스(파일=세션 자가갱신 / _uall=usagebot 스크레이프) 중 '더 신선한' 값을 노출.
     #   파일은 실행 세션이, _uall은 스크레이프가 갱신 — 서로 독립이라 max(freshness)를 써야 정확.
@@ -419,6 +453,10 @@ def _usage_all():
             try: e["org"] = _po(p)
             except Exception: pass
         e["plan"] = _profile_plan(p)   # 요금제 배수(x5 · x20 · 없으면 빈 글)
+        _fg = globals().get("_fc_get")
+        if _fg:
+            _f = _fg(l)
+            if _f: e["fc"] = _f
         _cs = _prof_cap_state(l)
         if _cs: e["cap"] = {"cap": _cs["cap"], "over": 1 if _cs["over"] else 0, "soft": 1 if _cs.get("soft") else 0, "why": _cs["why"]}
         out.append(e)
