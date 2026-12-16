@@ -15,16 +15,17 @@ and keep long work going across compactions and restarts with a work note.</p>
 </p>
 
 <p align="center">
-  <img src="docs/assets/demo-phone.webp" alt="Phone: picking a cell that waits for you and answering with a choice" width="300"><br>
+  <img src="docs/assets/demo-phone-en.webp" alt="Phone: picking a cell that waits for you and answering with a choice" width="300"><br>
   <sub>On your phone: pick the cells waiting for you and answer with a tap (cells and chats shown are examples)</sub>
 </p>
 
 > No KKC CODE account and no server to rent. Install it on your Mac and use your existing Claude Code login. MIT.
 >
-> The app's screens are in Korean for now.
+> Screens follow your browser language (English or Korean). A few deeper settings screens and the installer messages are still in Korean.
 
 ## Who it's for
 
+- You hit Claude Code's **usage limit mid-task and everything stalls**: continue on another account or hand off to Codex, and see every account's usage at a glance.
 - You hand off several tasks and keep opening each one to see **which conversation is waiting for you**.
 - You want to **answer Claude Code from your phone** while you're out, so the work doesn't stall.
 - You're tired of **explaining a multi-day task from scratch** every time.
@@ -36,10 +37,11 @@ Remote Control in the Claude app and claude.ai/code also lets you continue a Cla
 | | KKC CODE | Claude app Remote Control |
 |---|---|---|
 | Multiple sessions | Many cells on one screen; **see only the ones waiting for you** | One remote session per interactive process (more with server mode) |
+| Hitting the usage limit | **Continue on another account or hand off to Codex** (the conversation carries on) · every account's usage at a glance | None |
 | Conversation history | Stays on your Mac (parts go to phone notifications and the browser) | Stored on Anthropic servers while connected |
 | Supported sign-in | Whatever your Claude Code runs with | Subscription sign-in only (Pro, Max, …); no API keys, Bedrock or gateways |
 | What you see | A readable chat view + **the real terminal** (shells or other tools in tmux windows too) | The Claude Code conversation |
-| Long work | After compaction or restart, the work note is read back in | — |
+| Long work | After compaction or restart, the work note is read back in | None |
 | Files and photos | Open photos, videos and files from your Mac that appear in the chat; attach photos from your phone | Send photos and files from your phone |
 | Setup | Install on your Mac; Tailscale for the phone | Nothing to install: the Claude app or a browser |
 | Access from outside | Only inside your own Tailscale network | Anywhere (through Anthropic's servers) |
@@ -51,17 +53,17 @@ For quick, no-install continuation, use Remote Control. To run many cells at onc
 In KKC CODE, each Claude Code workspace is called a **cell**.
 
 1. **Hand over the first task.** After installing, the first cell is already open. Type a task in the input box.
-2. **Add more tasks.** Use "＋ 새 셀" (new cell) to pick a recent project or your home folder; Claude Code starts there.
-3. **Answer from your phone.** In the cell list, tap "답하기" (answer) under "답 필요" (needs answer), then tap a choice or type a reply.
-4. **Continue on the Mac.** Open the same cell to see your answer and what happened next. On the desktop, "터미널 보기" (terminal view) shows the real terminal.
+2. **Add more tasks.** Use "＋ New cell" to pick a recent project or your home folder; Claude Code starts there.
+3. **Answer from your phone.** In the cell list, tap "Answer" under "Needs answer", then tap a choice or type a reply.
+4. **Continue on the Mac.** Open the same cell to see your answer and what happened next. On the desktop, "Terminal view" shows the real terminal.
 
 | Phone · cell list | Phone · answering a choice | Desktop · side list and chat |
 |---|---|---|
-| <img src="docs/assets/phone-list.png" width="220" alt="Cell list: needs answer, working, idle"> | <img src="docs/assets/phone-chat.png" width="220" alt="Choice card under the chat"> | <img src="docs/assets/desktop.png" width="420" alt="Desktop: cell list on the left and the chat"> |
+| <img src="docs/assets/phone-list-en.png" width="220" alt="Cell list: needs answer, working, idle"> | <img src="docs/assets/phone-chat-en.png" width="220" alt="Choice card under the chat"> | <img src="docs/assets/desktop-en.png" width="420" alt="Desktop: cell list on the left and the chat"> |
 
 <p align="center">
-  <img src="docs/assets/demo-desktop.webp" alt="Desktop: pressing answer in the side list, picking a choice, and the work carrying on" width="720"><br>
-  <sub>On the Mac: "답하기" (answer) in the side list, pick a choice, and the work carries on (cells and chats shown are examples)</sub>
+  <img src="docs/assets/demo-desktop-en.webp" alt="Desktop: pressing answer in the side list, picking a choice, and the work carrying on" width="720"><br>
+  <sub>On the Mac: "Answer" in the side list, pick a choice, and the work carries on (cells and chats shown are examples)</sub>
 </p>
 
 ### How long work carries on
@@ -109,11 +111,11 @@ The installer may ask: whether to turn on the phone address (if Tailscale is the
 ### First open
 
 1. At the end, open the **one-time registration link** (`…/#reg=…`) in your browser. It works for 15 minutes; don't share it.
-2. Tap "패스키 등록" (register passkey) and use Touch ID / Face ID. Afterwards, open the plain address without `#reg=`.
-3. Finish the Claude Code login in the first cell. If you see "아직 대화가 없어요" (no conversation yet), switch to "터미널 보기" (terminal view) to finish first-run setup.
-4. **For the phone**: open `https://<your-mac>.ts.net:9443`, unlock with your passkey and add it to the home screen. Turn on notifications in 설정 → 화면·알림 → 푸시 알림 (Settings → Screen & alerts → Push).
+2. Tap "Register passkey" and use Touch ID / Face ID. Afterwards, open the plain address without `#reg=`.
+3. Finish the Claude Code login in the first cell. If you see "No conversation yet", switch to "Terminal view" to finish first-run setup.
+4. **For the phone**: open `https://<your-mac>.ts.net:9443`, unlock with your passkey and add it to the home screen. Turn on notifications in Settings → Display & notifications → Push notifications.
 
-Try it: ask the first cell "Suggest two names for a to-do app and ask me which one I prefer", then answer from "답 필요" on your phone.
+Try it: ask the first cell "Suggest two names for a to-do app and ask me which one I prefer", then answer from "Needs answer" on your phone.
 
 - **Update**: in the cloned `kkc-code` folder, `git pull && ./install.sh` (settings, history and passkeys are kept; edited settings get the new version as `.new`)
 - **Uninstall**: `./install.sh --uninstall` (stops the services and moves the app folder aside; passkeys, history and running cells remain)
@@ -127,8 +129,8 @@ Try it: ask the first cell "Suggest two names for a to-do app and ask me which o
 | The page doesn't open | Check "허브 응답" (hub response) in the installer output and `~/Library/Logs/kkc-code/webhub.log` |
 | The registration link expired | On the Mac: `python3 ~/.kkc-code/reg-open.py` |
 | No phone address, or adding a phone later | Check Tailscale is connected and HTTPS certificates are enabled in its admin console, then run `./install.sh --readdress`. If the address changes, register your passkey again with the new link the installer shows (the old passkey is moved aside) |
-| No phone notifications | 설정 → 화면·알림 → 푸시 알림, the phone's notification permission, Do Not Disturb |
-| File previews don't work | At the Mac: 설정 → 미리보기 폴더 허락 → 다시 받기 (Settings → preview folder access → ask again) |
+| No phone notifications | Settings → Display & notifications → Push notifications, the phone's notification permission, Do Not Disturb |
+| File previews don't work | At the Mac: Settings → Preview folder access → Ask again |
 
 ## Security and data
 
@@ -154,7 +156,7 @@ Each cell is a tmux window, so the terminal can run anything. The chat view, inb
 
 <details><summary>Can I work in English?</summary>
 
-You can work with Claude Code in any language. The screens and the notes inserted at compaction and restart are in Korean for now, but those notes tell Claude to reply in the language you write in. Setting a response language in Claude Code's `/config` makes it stick.
+Yes. The screens follow your browser language (English or Korean; switch in Settings → 언어 · Language). The notes inserted at compaction and restart are in Korean for now, but they tell Claude to reply in the language you write in. Setting a response language in Claude Code's `/config` makes it stick.
 </details>
 
 ## Contributing
