@@ -1,4 +1,4 @@
-var C = "wt-v464";
+var C = "wt-v465";
 var ASSETS = ["./","./index.html","./vendor/xterm.js","./vendor/addon-unicode11.js","./vendor/xterm.css","./vendor/addon-fit.js",
   "./vendor/addon-search.js","./vendor/addon-weblinks.js","./manifest.json","./icon-192.png","./icon-512.png","./apple-touch-icon.png","./badge.png","./push-ask.png","./push-done.png","./push-warn.png","./wordmark.png","./favicon-32.png","./favicon-16.png","./favicon.ico"];
 self.addEventListener("install", function(e){ e.waitUntil(caches.open(C).then(function(c){ return c.addAll(ASSETS); }).then(function(){ return self.skipWaiting(); })); });
@@ -26,7 +26,7 @@ function shareIn(req){
     }).then(function(){ return Response.redirect(base + "/#share=" + id, 303); });
   }).catch(function(){ return fail(); });
 }
-self.addEventListener("activate", function(e){ e.waitUntil(caches.keys().then(function(ks){ return Promise.all(ks.map(function(k){ if(k!==C && k!==SHARE_C) return caches.delete(k); })); }).then(function(){ return self.clients.claim(); })); });
+self.addEventListener("activate", function(e){ e.waitUntil(caches.keys().then(function(ks){ return Promise.all(ks.map(function(k){ if(k!==C && k!==SHARE_C && k!==LANG_C) return caches.delete(k); })); }).then(function(){ return self.clients.claim(); })); });
 self.addEventListener("fetch", function(e){
   if (e.request.method === "POST") {   // 📤 공유로 받기만 — 그 밖의 POST 는 예전처럼 손대지 않는다
     var su = new URL(e.request.url);
@@ -51,15 +51,33 @@ self.addEventListener("fetch", function(e){
     return;
   }
 });
-// ===== Web Push =====
+var LANG_C = "kkc-lang";
+function kkcLang(){
+  return caches.open(LANG_C).then(function(c){ return c.match("/__kkc_lang"); }).then(function(r){ return r ? r.text() : ""; }).catch(function(){ return ""; })
+    .then(function(l){ if (l === "ko" || l === "en") return l; var n = String((self.navigator && self.navigator.language) || "ko"); return /^ko\b/i.test(n) ? "ko" : "en"; });
+}
+function kkcPushEn(d){
+  var o = {}; for (var k in d) o[k] = d[k];
+  if (typeof o.title === "string") o.title = o.title.replace(/^입력 필요 · /, "Needs input · ").replace(/^완료 · /, "Done · ").replace(/(^|· )이 맥(?= ·|$)/, "$1This Mac");
+  var B = {"Claude가 입력을 기다려요": "Claude is waiting for your input", "(응답 완료)": "(reply finished)"};
+  if (typeof o.body === "string" && B[o.body]) o.body = B[o.body];
+  var A = {"계속": "Continue", "답장": "Reply", "수락": "Accept"};
+  if (Array.isArray(o.actions)) o.actions = o.actions.map(function(a){
+    var b = {}; for (var k in a) b[k] = a[k];
+    if (typeof b.title === "string") { if (A[b.title]) b.title = A[b.title]; else b.title = b.title.replace(/^(\d+)개 더 보기$/, "$1 more"); }
+    if (b.placeholder === "답장 입력…") b.placeholder = "Type a reply…";
+    return b; });
+  return o;
+}
 self.addEventListener("push", function(e){
   var d={}; try{ d=e.data?e.data.json():{}; }catch(err){ d={title:"Claude Code", body:(e.data&&e.data.text())||""}; }
+  e.waitUntil(kkcLang().then(function(lg){ if (lg === "en") { try { d = kkcPushEn(d); } catch (x) {} } }, function(){}).then(function(){
   var opts={ body:d.body||"", icon:/^\.\/push-(ask|done|warn)\.png$/.test(String(d.icon||""))?d.icon:"./icon-192.png", badge:"./badge.png", tag:d.tag||"kkc-claude",
     renotify:d.renotify===true, data:{ url:d.url||"/" }, requireInteraction:d.requireInteraction===true, vibrate:(d.renotify===true?[80,40,80]:[60]), actions:(Array.isArray(d.actions)?d.actions:[]) };
-  e.waitUntil(clients.matchAll({type:"window", includeUncontrolled:true}).then(function(cs){
+  return clients.matchAll({type:"window", includeUncontrolled:true}).then(function(cs){
     if (cs.some(function(c){ return c.visibilityState==="visible" && c.focused; })) return;
     return self.registration.showNotification(d.title||"Claude Code", opts);
-  }).catch(function(){ return self.registration.showNotification(d.title||"Claude Code", opts); }));
+  }).catch(function(){ return self.registration.showNotification(d.title||"Claude Code", opts); }); }));
 });
 self.addEventListener("notificationclick", function(e){
   e.notification.close();

@@ -18,6 +18,8 @@
   var L="ko";
   try{ var s=localStorage.getItem("wtlang"); if(s==="ko"||s==="en") L=s; else { var n=String((navigator.languages&&navigator.languages[0])||navigator.language||"ko"); L=/^ko\b/i.test(n)?"ko":"en"; } }catch(e){}
   window.KKC_LANG=L;
+  // 폰 알림(서비스 워커)도 같은 언어로 — 서비스 워커는 localStorage 를 못 봐서 캐시에 적어 둔다(sw.js kkcLang)
+  try{ if(window.caches) caches.open("kkc-lang").then(function(c){ return c.put("/__kkc_lang", new Response(L)); }).catch(function(){}); }catch(e){}
   // 설정 「언어 · Language」 — 고르면 이 기기에 적고 새로 연다(자동 = 브라우저 언어)
   document.addEventListener("DOMContentLoaded",function(){ var s=document.getElementById("lgsel"); if(!s) return; var c=""; try{ c=localStorage.getItem("wtlang")||""; }catch(e){} s.value=(c==="ko"||c==="en")?c:"";
     s.addEventListener("change",function(){ try{ if(s.value) localStorage.setItem("wtlang",s.value); else localStorage.removeItem("wtlang"); }catch(e){} location.reload(); }); });
