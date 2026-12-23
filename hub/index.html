@@ -4452,6 +4452,10 @@ try{ if(localStorage.getItem("wtside")!=="0" && window.matchMedia && matchMedia(
     try{ c.term.options.fontFamily="monospace"; c.term.options.fontFamily=fam; }catch(e){}   // toggle so xterm rebuilds with the now-loaded font (re-setting the same value is a no-op)
     try{ if(c.gl&&c.gl.clearTextureAtlas)c.gl.clearTextureAtlas(); }catch(e){} }); refitAll(); }
   try{ if(document.fonts){ document.fonts.load("16px 'Nanum Gothic Coding'").then(fontReady).catch(function(){}); if(document.fonts.ready)document.fonts.ready.then(fontReady); } }catch(e){}
+  var _fwT=0, _fwN=0;
+  function fontWidths(){ clearTimeout(_fwT); _fwT=setTimeout(function(){ _fwN^=1; MACH.forEach(function(m){ var c=T[m]; if(c&&c.term) try{ c.term.options.fontFamily=fontFamily+(_fwN?",monospace":", monospace"); }catch(e){} }); },40); }
+  function fontWatch(){ try{ document.fonts.forEach(function(f){ if(f.status!=="loading" || f._kw || fontFamily.indexOf(String(f.family).replace(/["']/g,""))<0) return; f._kw=1; f.loaded.then(function(){ fontWidths(); fontWatch(); },function(){ f._kw=0; }); }); }catch(e){} }   // 「전부 끝남」만 기다리면 여러 조각이 줄줄이 올 때 그동안 넓게 보인다 — 하나 올 때마다 · 그새 시작한 조각도 이어서
+  try{ document.fonts.addEventListener("loading",fontWatch); document.fonts.addEventListener("loadingdone",function(){ fontWatch(); fontWidths(); }); fontWatch(); }catch(e){}
   setTimeout(fontReady,1500); setTimeout(fontReady,3500);   // safety re-apply in case fonts.ready fired before the web font finished (hard refresh)
   // PWA가 백그라운드/절전에서 복귀하면 WebGL 텍스처 아틀라스가 stale → 글자깨짐. 복귀 시 아틀라스 재생성+refit으로 자동 복구.
   document.addEventListener("visibilitychange",function(){ if(document.visibilityState==="visible") setTimeout(fontReady,150); });

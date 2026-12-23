@@ -1,4 +1,4 @@
-var C = "wt-v482";
+var C = "wt-v483";
 var ASSETS = ["./","./index.html","./vendor/xterm.js","./vendor/addon-unicode11.js","./vendor/xterm.css","./vendor/addon-fit.js",
   "./vendor/addon-search.js","./vendor/addon-weblinks.js","./manifest.json","./icon-192.png","./icon-512.png","./icon-app-192.png","./icon-app-512.png",
   "./apple-touch-icon.png","./badge.png","./push-ask.png","./push-done.png","./push-warn.png","./wordmark.png","./favicon-32.png","./favicon-16.png","./favicon.ico"];
