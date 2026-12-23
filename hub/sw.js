@@ -1,6 +1,7 @@
-var C = "wt-v466";
+var C = "wt-v482";
 var ASSETS = ["./","./index.html","./vendor/xterm.js","./vendor/addon-unicode11.js","./vendor/xterm.css","./vendor/addon-fit.js",
-  "./vendor/addon-search.js","./vendor/addon-weblinks.js","./manifest.json","./icon-192.png","./icon-512.png","./apple-touch-icon.png","./badge.png","./push-ask.png","./push-done.png","./push-warn.png","./wordmark.png","./favicon-32.png","./favicon-16.png","./favicon.ico"];
+  "./vendor/addon-search.js","./vendor/addon-weblinks.js","./manifest.json","./icon-192.png","./icon-512.png","./icon-app-192.png","./icon-app-512.png",
+  "./apple-touch-icon.png","./badge.png","./push-ask.png","./push-done.png","./push-warn.png","./wordmark.png","./favicon-32.png","./favicon-16.png","./favicon.ico"];
 self.addEventListener("install", function(e){ e.waitUntil(caches.open(C).then(function(c){ return c.addAll(ASSETS); }).then(function(){ return self.skipWaiting(); })); });
 var SHARE_C = "wt-share", SHARE_MAX = 2 * 1024 * 1024 * 1024, SHARE_KEEP = 10 * 60 * 1000;   // 상한 = 허브 첨부 상한(UP_MAX · 서버 MAX_UPLOAD) · 안 꺼낸 공유는 10분 뒤 지운다
 function shareIn(req){
@@ -84,7 +85,7 @@ self.addEventListener("notificationclick", function(e){
   var raw=(e.notification.data&&e.notification.data.url)||"/";
   // URL allowlist (Y4): only same-origin root-relative paths; anything else -> "/"
   var target="/"; try{ var _u=new URL(raw, self.location.origin); if(_u.origin===self.location.origin) target=_u.pathname+_u.search; }catch(e){}   // 출처검증(백슬래시·프로토콜상대·절대URL 우회 차단) → 동일출처 경로만 허용
-  var m=null,w=null,wid=null,wnm=null; try{ var sp=new URL(target, self.location.origin).searchParams; m=sp.get("m"); w=sp.get("w"); wid=sp.get("wid"); wnm=sp.get("n"); }catch(err){}  // 🔔 알림 → 해당 셀
+  var m=null,w=null,wid=null,wnm=null,asg=null; try{ var sp=new URL(target, self.location.origin).searchParams; m=sp.get("m"); w=sp.get("w"); wid=sp.get("wid"); wnm=sp.get("n"); asg=sp.get("assist"); }catch(err){}  // 🔔 알림 → 해당 셀
   if (!wnm) { try{ var _tg=/^kkc-[^-]+-(.+)$/.exec(String(e.notification.tag||"")); if(_tg && !/^\d+$/.test(_tg[1])) wnm=_tg[1]; }catch(err){} }
   if (e.action && e.action !== "open") {   // 🔔 잠금화면 액션 버튼 → 앱 안 열고 해당 창에 키 전송 ("open"은 아래 앱 열기로)
     var kbase = "";   // 공개판: 이 맥 한 대(알림은 같은 출처로)
@@ -108,7 +109,7 @@ self.addEventListener("notificationclick", function(e){
   }
   e.waitUntil((async function(){
     var all=await clients.matchAll({type:"window", includeUncontrolled:true});
-    for (var i=0;i<all.length;i++){ var c=all[i]; if("focus" in c){ try{ c.postMessage({type:"navcell", m:m, w:w, wid:wid, n:wnm}); }catch(e2){} return c.focus(); } }
+    for (var i=0;i<all.length;i++){ var c=all[i]; if("focus" in c){ try{ c.postMessage({type:"navcell", m:m, w:w, wid:wid, n:wnm, asg:asg}); }catch(e2){} return c.focus(); } }
     if (clients.openWindow) return clients.openWindow(target);   // 콜드 스타트: ?m&w 실린 url로 열면 부팅 파서가 점프
   })());
 });

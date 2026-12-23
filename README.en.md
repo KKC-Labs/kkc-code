@@ -54,16 +54,18 @@ In KKC CODE, each Claude Code workspace is called a **cell**.
 
 1. **Hand over the first task.** After installing, the first cell is already open. Type a task in the input box.
 2. **Add more tasks.** Use "＋ New cell" to pick a recent project or your home folder; Claude Code starts there.
-3. **Answer from your phone.** In the cell list, tap "Answer" under "Needs answer", then tap a choice or type a reply.
-4. **Continue on the Mac.** Open the same cell to see your answer and what happened next. On the desktop, "Terminal view" shows the real terminal.
+3. **Answer from your phone.** In the cell list, tap the cell under "Needs answer", then tap a choice or type a reply.
+4. **Continue on the Mac.** Open the same cell to see your answer and what happened next. "Terminal" at the top switches to the real terminal.
 
-| Phone · cell list | Phone · answering a choice | Desktop · side list and chat |
+When a task finishes, the steps fold into one line so you see the conclusion first. If a reply is hard to follow, "Explain simply" asks for the same thing in plain words.
+
+| Phone · cell list | Phone · answering a choice | Desktop · cell list, chat and cell info |
 |---|---|---|
-| <img src="docs/assets/phone-list-en.png" width="220" alt="Cell list: needs answer, working, idle"> | <img src="docs/assets/phone-chat-en.png" width="220" alt="Choice card under the chat"> | <img src="docs/assets/desktop-en.png" width="420" alt="Desktop: cell list on the left and the chat"> |
+| <img src="docs/assets/phone-list-en.png" width="220" alt="Cell list: needs answer, working, idle"> | <img src="docs/assets/phone-chat-en.png" width="220" alt="Choice card under the chat"> | <img src="docs/assets/desktop-en.png" width="420" alt="Desktop: cell list on the left, chat in the middle, cell info on the right (model, account, context)"> |
 
 <p align="center">
-  <img src="docs/assets/demo-desktop-en.webp" alt="Desktop: pressing answer in the side list, picking a choice, and the work carrying on" width="720"><br>
-  <sub>On the Mac: "Answer" in the side list, pick a choice, and the work carries on (cells and chats shown are examples)</sub>
+  <img src="docs/assets/demo-desktop-en.webp" alt="Desktop: opening the waiting cell from the list, picking a choice, and the work carrying on" width="720"><br>
+  <sub>On the Mac: open the cell under "Needs answer", pick a choice, and the work carries on (cells and chats shown are examples)</sub>
 </p>
 
 ### How long work carries on
@@ -112,8 +114,8 @@ The installer may ask: whether to turn on the phone address (if Tailscale is the
 
 1. At the end, open the **one-time registration link** (`…/#reg=…`) in your browser. It works for 15 minutes; don't share it.
 2. Tap "Register passkey" and use Touch ID / Face ID. Afterwards, open the plain address without `#reg=`.
-3. Finish the Claude Code login in the first cell. If you see "No conversation yet", switch to "Terminal view" to finish first-run setup.
-4. **For the phone**: open `https://<your-mac>.ts.net:9443`, unlock with your passkey and add it to the home screen. Turn on notifications in Settings → Display & notifications → Push notifications.
+3. Finish the Claude Code login in the first cell. If you see "No conversation yet", press "Terminal" at the top to finish first-run setup.
+4. **For the phone**: open `https://<your-mac>.ts.net:9443`, unlock with your passkey and add it to the home screen. Turn on notifications in Settings → Display & notifications → Turn on notifications here.
 
 Try it: ask the first cell "Suggest two names for a to-do app and ask me which one I prefer", then answer from "Needs answer" on your phone.
 
@@ -129,8 +131,8 @@ Try it: ask the first cell "Suggest two names for a to-do app and ask me which o
 | The page doesn't open | Check "Hub responds" in the installer output and `~/Library/Logs/kkc-code/webhub.log` |
 | The registration link expired | On the Mac: `python3 ~/.kkc-code/reg-open.py` |
 | No phone address, or adding a phone later | Check Tailscale is connected and HTTPS certificates are enabled in its admin console, then run `./install.sh --readdress`. If the address changes, register your passkey again with the new link the installer shows (the old passkey is moved aside) |
-| No phone notifications | Settings → Display & notifications → Push notifications, the phone's notification permission, Do Not Disturb |
-| File previews don't work | At the Mac: Settings → Preview folder access → Ask again |
+| No phone notifications | Settings → Display & notifications → Notifications on this device, the phone's notification permission, Do Not Disturb |
+| File previews don't work | At the Mac: Settings → Preview folder access → Ask again. For files in other folders, tap the path in the chat and KKC CODE offers to add that folder |
 
 ## Security and data
 

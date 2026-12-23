@@ -3,7 +3,7 @@
 허브 인증 파일은 목록 · 받기에서 막고, 보호 폴더(바탕화면 · 문서 · 다운로드 · 외장 디스크)는 권한 창이 서버를 멈추지 않게 tmux 도우미를 거쳐 읽는다.
 「# 📍wt_media:1」 표식은 서버에서 이 조각이 있던 자리를 가리킨다. 표식 줄을 지우거나 번호를 바꾸지 않는다. 서버를 불러오지 않는다.
 """
-import collections, glob, json, os, re, shutil, subprocess, threading, time, urllib.parse
+import collections, glob, hashlib, json, os, re, shutil, subprocess, threading, time, urllib.parse
 from wt_base import ALLOWED_ORIGINS, JOBS, SOCK, TMUX, _cookie_from
 
 # 📍wt_media:1
@@ -100,6 +100,7 @@ def _fileroot(win, loc=""):
              "dev": os.path.join(h, "dev"),
              "research": os.path.join(h, ".claude", "research-out")}
     if loc in table: return table[loc]
+    if str(loc).startswith("u-"): return froot_path(loc)
     return _win_cwd(win)          # 기본 = 그 셀의 현재 폴더
 
 # 🔒 코드 레포·보고서 폴더(dev·research)에서 막는 것 — 경로 조각 하나라도 숨김(.git·.wrangler·.env…)이거나 비밀처럼 보이는 이름이면 안 내준다.
@@ -112,16 +113,115 @@ _HUB_SECRET = re.compile(r"^(webterm-(auth-secret|xauth-secret|passkey|allow-reg
 def _loc_blocked(loc, sub, name=""):
     if name and _HUB_SECRET.search(os.path.basename(str(name))): return True   # 떼어 쓰는 시험(file-roots)은 _HUB_SECRET 도 함께 뽑는다 — 이 모듈은 globals().get 을 안 쓴다(wt-media ⑤)
     """새로 연 두 폴더(dev·research)에서 숨김 경로(.audit 빼고)·비밀 이름이면 True. 다른 허용 폴더는 늘 False(예전 동작)."""
-    if loc not in _SECRET_LOCS: return False
+    if loc not in _SECRET_LOCS and not str(loc).startswith("u-"): return False      # 등록한 폴더(u-…)도 dev 처럼 숨김 · 비밀 이름을 막는다
     parts = [x for x in str(sub or "").split("/") if x] + ([name] if name else [])
     return any((x.startswith(".") and x not in _OK_DOT) or _SECRET_NAME.search(x) for x in parts)
 
 def _loc_blocked_real(loc, root, real):
     ""
-    if loc not in _SECRET_LOCS or not root or not real: return False
+    if (loc not in _SECRET_LOCS and not str(loc).startswith("u-")) or not root or not real: return False
     rr = os.path.realpath(root)
     if not real.startswith(rr + os.sep): return False
     return _loc_blocked(loc, os.path.relpath(real, rr))
+
+_FROOTS_LOCK = threading.Lock()
+_FROOTS_MAX = 50
+_FROOT_DENY_TOP = {"Library", "Applications", ".kkc-code"}
+_FROOT_SECRETISH = re.compile(r"secret|rescue|credential|passw|token|keychain|private", re.I)
+_FROOT_FIXED = ("desktop", "downloads", "documents", "paste", "shots", "gdrive", "dev", "research")
+
+
+def _froots_file():
+    return os.path.join(os.path.dirname(JOBS) or os.path.expanduser("~"), "file-roots.json")
+
+
+def froots_list():
+    """등록한 폴더 [{k, p, t}] — 파일이 없거나 깨졌으면 [] · 꼴이 이상한 줄은 버린다."""
+    try:
+        d = json.load(open(_froots_file(), encoding="utf-8"))
+    except Exception:
+        return []
+    out = []
+    for x in (d.get("roots") if isinstance(d, dict) else None) or []:
+        if isinstance(x, dict) and isinstance(x.get("p"), str) and isinstance(x.get("k"), str) and re.fullmatch(r"u-[0-9a-f]{10}", x["k"]) and x["p"].startswith("/"):
+            out.append({"k": x["k"], "p": x["p"], "t": int(x.get("t") or 0)})
+    return out
+
+
+def froot_path(k):
+    """등록 열쇠 → 실제 폴더. 없거나 · 지금은 바로가기 · 사라졌거나 · 등록 규칙에 다시 걸리면 "" — 열 때마다 다시 본다."""
+    for x in froots_list():
+        if x["k"] == k:
+            p = x["p"]
+            if froot_why(p, _for_open=True): return ""
+            try:
+                return p if os.path.realpath(p) == p and os.path.isdir(p) else ""
+            except Exception:
+                return ""
+    return ""
+
+
+def froot_why(p, _for_open=False):
+    """등록할 수 없으면 까닭(글자 하나) · 되면 "". _for_open = 이미 등록된 것을 열 때(「이미 허용 폴더 안」은 막지 않는다)."""
+    h = os.path.realpath(os.path.expanduser("~"))
+    if not isinstance(p, str) or not p.startswith("/") or "\0" in p or len(p) > 1024: return "path"
+    np = os.path.normpath(p); h0 = os.path.normpath(os.path.expanduser("~"))
+    if h0 != h and (np == h0 or np.startswith(h0 + os.sep)): np = h + np[len(h0):]      # 홈 자체가 바로가기 아래일 때(/var → /private/var) 같은 꼴로 견준다
+    if np == h: return "home"
+    if not np.startswith(h + os.sep): return "outside"
+    parts = os.path.relpath(np, h).split(os.sep)
+    if any(x.startswith(".") for x in parts): return "hidden"
+    if parts[0] in _FROOT_DENY_TOP: return "system"
+    if any(_SECRET_NAME.search(x) or _FROOT_SECRETISH.search(x) for x in parts): return "secret"
+    if not _for_open:
+        for loc in _FROOT_FIXED:
+            r = os.path.normpath(_fileroot("", loc))
+            if np == r or np.startswith(r + os.sep): return "covered"          # 이미 허용 폴더(보호 폴더도 여기서 걸러 파일 시스템을 안 건드린다)
+    st = os.path.realpath(os.path.dirname(JOBS) or h)
+    try:
+        rp = os.path.realpath(np)
+    except Exception:
+        return "path"
+    if rp != np: return "link"                                                  # 바로가기가 낀 경로는 안 받는다(가리키는 곳이 바뀌면 다른 폴더가 열린다)
+    if rp == st or rp.startswith(st + os.sep) or st.startswith(rp + os.sep): return "state"
+    if not os.path.isdir(rp): return "notdir"
+    return ""
+
+
+def froot_add(p):
+    """등록 — {ok, k, p, roots} 또는 {ok:0, why}. 같은 폴더를 다시 누르면 그대로 ok."""
+    with _FROOTS_LOCK:
+        why = froot_why(p)
+        if why: return {"ok": 0, "why": why}
+        rp = os.path.realpath(os.path.normpath(p)); cur = froots_list()      # froot_why 가 「바로가기 아님」을 봤으니 실제 경로 = 넣은 경로(홈 바로가기만 풀림)
+        for x in cur:
+            if x["p"] == rp: return {"ok": 1, "k": x["k"], "p": rp, "roots": cur}
+        if len(cur) >= _FROOTS_MAX: return {"ok": 0, "why": "full"}
+        k = "u-" + hashlib.sha1(rp.encode("utf-8")).hexdigest()[:10]
+        cur.append({"k": k, "p": rp, "t": int(time.time())})
+        if not _froots_write(cur): return {"ok": 0, "why": "write"}
+        return {"ok": 1, "k": k, "p": rp, "roots": cur}
+
+
+def froot_del(k):
+    with _FROOTS_LOCK:
+        cur = froots_list(); nw = [x for x in cur if x["k"] != k]
+        if len(nw) == len(cur): return {"ok": 0, "why": "none"}
+        if not _froots_write(nw): return {"ok": 0, "why": "write"}
+        return {"ok": 1, "roots": nw}
+
+
+def _froots_write(rows):
+    f = _froots_file(); tmp = "%s.%d.tmp" % (f, os.getpid())
+    try:
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as fh: json.dump({"roots": rows}, fh, ensure_ascii=False)
+        os.replace(tmp, f); return True
+    except Exception:
+        try: os.remove(tmp)
+        except Exception: pass
+        return False
+
 
 def _subpath(root, sub):
     """root **아래로만** 내려가는 상대경로를 안전하게 해석한다(실패 시 "").

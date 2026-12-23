@@ -26,7 +26,8 @@ def _model_label(m):
 
 
 _EFF_ARG = re.compile(r"(?:^|/)claude(?:\s.*)?\s--effort[ =](low|medium|high|xhigh|max)(?:\s|$)")
-def _pane_launch_effort():
+_MDL_ARG = re.compile(r"(?:^|/)claude(?:\s.*)?\s--model[ =](opus|sonnet|haiku|fable)(?:\s|$)")
+def _pane_launch_effort(rx=_EFF_ARG):
     ""
     out = {}
     try:
@@ -44,7 +45,7 @@ def _pane_launch_effort():
         g = ln.split(None, 2)
         if len(g) < 2: continue
         par[g[0]] = g[1]
-        m = _EFF_ARG.search(g[2]) if len(g) == 3 else None
+        m = rx.search(g[2]) if len(g) == 3 else None
         if m: eff[g[0]] = m.group(1)
     for pid, v in eff.items():          # claude 에서 위로 — 팬 셸(resume-cell.sh)을 만나면 그 창
         p = pid
@@ -177,6 +178,7 @@ _EFF_SET_RE = re.compile(r"<local-command-stdout>(?:\x1b\[[0-9;]*m)?(?:Set effor
                          r"|Effort '[^']{1,20}' exceeds the cap [^\n]{0,160}?; set to '(low|medium|high|xhigh|max)' instead"
                          r"|Effort level set to (auto)\b)")
 
+_OVER_RE = re.compile(r"prompt is too long|context limit reached", re.I)   # 꽉 찬 대화의 오류 글(기록엔 앞엣것 · 화면엔 뒤엣것)
 def _cm_eff_cmd(o):
     """기록 한 줄(dict)이 /effort 결과면 그 값(low·medium·high·xhigh·max · 기본으로 되돌림은 "auto"), 아니면 None."""
     if not isinstance(o, dict) or o.get("isSidechain"): return None
@@ -211,6 +213,15 @@ def _cm_pick(row, t_resp, ecmd, t_ps, launch=""):
         row["effort"] = ""; row["eff_unset"] = 1
     return row
 
+def _fam_newest(fam, ids):
+    """계열(opus · sonnet …) → 아는 모델 이름들 가운데 그 계열의 가장 높은 판. 없으면 "".
+    `--model opus` 로 뜬 셀이 아직 답하기 전에 칸에 보일 이름을 고른다(별칭은 판 번호를 안 알려 준다)."""
+    best = ((), "")
+    for x in ids:
+        m = re.fullmatch(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[1m\])?", str(x or ""))
+        if m and m.group(1) == fam and (int(m.group(2)), int(m.group(3) or 0)) > best[0]: best = ((int(m.group(2)), int(m.group(3) or 0)), str(x).replace("[1m]", ""))
+    return best[1]
+
 def _cell_models():
     ""
     import glob as _g
@@ -222,6 +233,8 @@ def _cell_models():
     _PANE_START = _pane_start_ts()
     try: _LAUNCH = _pane_launch_effort()  # 창마다 띄울 때 넘긴 --effort(다시 뜬 뒤 첫 응답 전 칩 값)
     except Exception: _LAUNCH = {}
+    try: _LMODEL = _pane_launch_effort(_MDL_ARG)   # 띄울 때 넘긴 --model 계열
+    except Exception: _LMODEL = {}
     try: _BUSY = _sids_in_use()          # 창마다 「다른 창이 쥔 sid」를 빼려고 한 번만 잰다
     except Exception: _BUSY = {}
     _SW = _latest_switches()
@@ -240,7 +253,7 @@ def _cell_models():
         if not sid and not _sid_headless(w.get("sid") or ""): sid = w.get("sid")   # 매칭 실패(갓 만든 셀 등)면 layout 폴백(도우미 sid 는 빼고)
         row = {"i": w.get("i"), "n": w.get("n"), "model": "", "effort": "", "short": "",
                "sid": (sid or "")[:8], "stale": 0, "ctx": 0, "ctxwin": _ctx_win(), "ctxlim": _ctx_lim(w.get("n")),
-               "guard_off": 1 if str(w.get("i")) in _GOFF else 0,
+               "guard_off": 1 if str(w.get("i")) in _GOFF else 0, "over": 0,
                "wedged": (int(_WEDGED.get(sid, 0)) if sid else 0)}
         _seen_ts = ""; _ecmd = None
         if sid:
@@ -277,7 +290,10 @@ def _cell_models():
                             # ★type 도 본다 — 새 판(2.1.29x~)의 요청 기록(type=api-request-blob)도 role=assistant 를 품는다(시각·모델 없음).
                             if o.get("type") != "assistant" or m.get("role") != "assistant": continue
                             _mo = m.get("model") or ""
-                            if _mo.startswith("<"): continue
+                            if _mo.startswith("<"):
+                                if not row["over"] and not _seen_ts and _post is None and o.get("isApiErrorMessage") and not o.get("isSidechain") and _OVER_RE.search(json.dumps(m.get("content"), ensure_ascii=False)):
+                                    row["over"] = int(_iso_epoch(o.get("timestamp")) or 0)
+                                continue
                             # ★하위 에이전트(isSidechain) 응답은 그 에이전트의 모델·effort 다 — 이 셀 값이 아니다(옛 판은 본 기록에 섞여 남았다).
                             if o.get("isSidechain"): continue
                             # ★컨텍스트 토큰은 **메인 루프 레코드에서만** 센다 — 서브에이전트(isSidechain)의
@@ -299,6 +315,10 @@ def _cell_models():
                 except Exception: pass
         try: _cm_pick(row, _iso_epoch(_seen_ts), _ecmd, _PANE_START.get(str(row["i"])) or 0, _LAUNCH.get(str(row["i"])) or "")
         except Exception: pass
+        _lm = _LMODEL.get(str(row["i"])) or ""
+        if _lm and (row.get("carried") or not row["model"]):
+            _nm = _fam_newest(_lm, [v[1] for v in _SW.values()] + [r["model"] for r in out] + [row["model"]])
+            if _nm: row["model"] = _nm; row["launched"] = 1
         # ★전환 기록이 마지막 응답보다 새로우면 그 모델을 보여준다(응답이 아직 없어도). 훅이 남긴 값이라
         #   '지금 세션 설정'에 가장 가깝다. effort 는 전환 기록에 없으므로 건드리지 않는다.
         _sw = _SW.get((sid or "")[:8])
@@ -307,7 +327,7 @@ def _cell_models():
                 _last = _dt.datetime.fromisoformat(str(_seen_ts).replace("Z", "+00:00")).timestamp() if _seen_ts else 0
                 _ps = _PANE_START.get(str(row["i"])) or 0
                 if _sw[0] > _last and _sw[0] >= _ps:          # 응답보다 새롭고, 재시작 이전 기록도 아님
-                    row["model"] = _sw[1]; row["switched"] = 1; row["stale"] = 0; row.pop("carried", None)
+                    row["model"] = _sw[1]; row["switched"] = 1; row["stale"] = 0; row.pop("carried", None); row.pop("launched", None)
                     if _sw[2] and _sw[2] != "command": row["auto_switched"] = 1   # 안전장치 강등 등 자동 전환 표시
             except Exception: pass
         row["short"] = _model_label(row["model"]) if row["model"] else ""

@@ -7,14 +7,14 @@ _sys_b.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from wt_base import (PORT, STATIC, TMUX, SOCK, SESS, AGENT, MACHINE, FONTFILE, CLAUDE, GIT, UID, HOME,
                      JOBS, LAYOUT_F, AGENT_STATE_F, _PROJDIR, _ANSI, OPLOG, ALLOWED_ORIGINS, COOKIE_NAME, _cookie_from)
 from wt_sid import (_sids_in_use, _tail_text, _win_sid_from_cmd, _resolve_win_sid, _best_win_sid, _sid_kind, _sid_headless, _pane_start_ts, _follow_continued, _agent_state_load, _sid_for_win)
-from wt_record import (_cell_record, _rec_wait, _newest_in_dir)
+from wt_record import (_cell_record, _rec_wait, _newest_in_dir, _cell_says)
 from wt_tmux import (tmux)
 from wt_cell import (_cell_claude_start, _cell_sid, _PROF_DIR, _relay_load, _tgt_lock, _win_ident, _RL_FOLLOW, _worknote)
 from wt_acct import (MAP_LOCK, _PROF_LINKS, _prof_console, _acct_add_cancel, _acct_add_code, _acct_add_start, _acct_cache, _acct_plan, _acct_remove, _acct_switch, _arch_load, _arch_lock, _arch_save, _archived_labels, _auth_status_for, _bulk_live, _cell_pin, _list_profiles, _prof_active_label, _prof_config_dir, _prof_dir, _prof_login_info, _prof_meta, _prof_meta_path, _profile_email, _profile_org, _profile_org_name, _removed_load, _respawn_safety)
 from wt_credit import _credit_drop, _credit_info, _credit_login_code, _credit_login_start, _credit_set
 from wt_usage import (_usage, _usage_all, _usage_relogin_mark, _sampler_kick)
 from wt_bulk import (_bulk_acct, _bulk_acct_ok, _bulk_boot_busy, _EFFORT_LV, _limit_buckets, _pick_do, _pick_nav, _pick_submit, _relay_get, _relay_held, _relay_list, _relay_return, _relay_tick, _relay_upd, _resv_armed, _resv_cancel, _resv_list, _resv_load, _RESV_LOCK, _resv_save, _resv_tick, _rl_pick_wait, _rl_when)
-from wt_media import (_file_diag, _file_serve, _fileroot, _fix_fname, _loc_blocked, _loc_blocked_real, _subpath, _tcc_guarded, _tmux_proxy, tcc_ask, tcc_fda_open, tcc_status)
+from wt_media import (_file_diag, _file_serve, _fileroot, _fix_fname, _loc_blocked, _loc_blocked_real, _subpath, _tcc_guarded, _tmux_proxy, froot_add, froot_del, froots_list, tcc_ask, tcc_fda_open, tcc_status)
 from wt_say import (_copy_mode_off, _ib_json, _ib_suggest, _input_box, _input_mode, _rl_modal, _say_long, _say_to, _TRUST_BLOCK, _trust_exit_armed, _unqueue, _WIN_MOVED, _win_name_ok)
 from wt_models import (_cell_models, _CM_CACHE)
 from wt_browser import (_eb_act, _eb_cell_space, _eb_shot, _eb_take)
@@ -2262,6 +2262,24 @@ def _hist_sample():
     except Exception:
         pass
 
+def _over_sync():
+    ""
+    rows = [r for r in _cell_models() if r.get("over")]
+    if not rows: return 0
+    n = 0
+    with AGENT_STATE_LOCK:
+        d = _agent_state_load(); wins = d.get("win") if isinstance(d.get("win"), dict) else {}
+        for r in rows:
+            e = wins.get(str(r.get("i")))
+            if not isinstance(e, dict) or e.get("over") or not r.get("sid") or (e.get("name") or "")[:40] != str(r.get("n") or "")[:40] or str(e.get("sid") or "")[:8] != r["sid"]: continue
+            try: late = int(e.get("ts") or 0) > int(r["over"]) + 2
+            except Exception: late = False
+            if late and not e.get("sub") and e.get("ev") != "Notification" and not (e.get("ev") == "SessionStart" and e.get("ss") == "resume"): continue
+            e.update(over=1, err="invalid_request", mst="idle", ovt=int(r["over"]))
+            if not e.get("sub"): e.update(state="idle", text="")          # 뒤에서 도는 에이전트의 보고 위라면 그 표시(작업 중)는 둔다
+            n += 1
+        if n: _agent_state_save({"win": wins, "ts": int(time.time())})
+    return n
 def _scheduler():
     _fc = 0
     while True:
@@ -2282,6 +2300,8 @@ def _scheduler():
         try: _resv_tick()         # ⏰ 한도 걸리면 바꾸기 예약(훅 신호 · 예약이 없으면 파일 한 번 읽고 끝)
         except Exception: pass
         try: _relay_tick()        # 🤖 codex 이어받기 — 한도 풀리면 Claude 로 되돌리고 인계 글(맡긴 셀이 없으면 파일 한 번 읽고 끝)
+        except Exception: pass
+        try: _over_sync()
         except Exception: pass
         try: _ac_tick()
         except Exception: pass
@@ -2574,9 +2594,9 @@ def _ttyd_up():
     try: _ttyd_connect(0.6).close(); return True
     except Exception: return False
 GATED_GET  = {"/cellload","/worknote","/k","/win","/font","/layout","/agent-state","/say","/pick","/suggest","/health","/ops-log","/tf","/acct-bulk",
-              "/git","/panic","/usage","/usage-all","/cellacct","/cell-archive","/cell-archived","/cell-restore","/cell-archive-forget","/clients","/tcc-status",
+              "/git","/panic","/usage","/usage-all","/cellacct","/cell-archive","/cell-archived","/cell-restore","/cell-archive-forget","/clients","/tcc-status","/froots",
               "/push-dnd","/push-mute","/account","/files","/file","/revive","/cellmodel","/record",
-              "/rescue-list","/rescue-rollback","/cell-restart","/version-info","/agents","/autocompact","/deploy-cert","/cell-health","/handoff","/cellbrowser","/ai-acct"}   # 신규 GET은 여기 추가만 하면 인증+CSRF 자동(중복 4항목 정리)
+              "/rescue-list","/rescue-rollback","/cell-restart","/version-info","/agents","/cell-says","/autocompact","/deploy-cert","/cell-health","/handoff","/cellbrowser","/ai-acct"}   # 신규 GET은 여기 추가만 하면 인증+CSRF 자동(중복 4항목 정리)
 PUBLIC_GET = {"/push-vapid"}                                   # 푸시 공개 키(이름 그대로 공개 값) — 로그인 전에도 받는다
 TOKEN_POST = {"/agent-event", "/cell-viewed", "/push-send"}   # 훅 → 서버(같은 기계 · 다른 맥→이 맥) · Origin 이 없고 본문의 토큰으로 가린다
 STATIC_EXT = ("html", "js", "css", "json", "png", "ico", "woff2")
@@ -2591,7 +2611,7 @@ def _get_gated(path):
     return path in GATED_GET or (path not in PUBLIC_GET and not _static_like(path))
 GATED_POST = {"/paste-image","/img-fetch","/paste-file","/push-subscribe","/push-unsubscribe","/push-dnd","/push-mute",
               "/say-long","/ack","/unqueue","/tf-close","/reveal",
-              "/uclick","/cellbrowser","/tcc-ask","/tcc-fda","/ai-acct","/limit-ask"}
+              "/uclick","/cellbrowser","/tcc-ask","/tcc-fda","/froots-add","/froots-del","/ai-acct","/limit-ask"}
 
 def _load_or_make_secret(name):
     p = os.path.join(_SECDIR, name)
@@ -3353,6 +3373,12 @@ class H(BaseHTTPRequestHandler):
                 try: _c, _b = _unqueue(_ut, str(b.get("name", ""))[:60], str(b.get("text", ""))[:8000], bool(b.get("clear")))
                 except Exception: return self._reject_post(500)
                 return self._done(_c, _b)
+            if u.path in ("/froots-add", "/froots-del"):
+                # 📌 미리보기 폴더 등록 · 빼기(wt_media.froot_* 주석) — 등록 못 하는 곳은 그쪽이 까닭으로 거절한다. 인증·Origin 은 GATED_POST 가 본다.
+                if not _rl_ok("froots", 20, 60): return self._reject_post(429)
+                b = self._read_json(maxn=4000) or {}
+                r = froot_add(str(b.get("p", ""))) if u.path == "/froots-add" else froot_del(str(b.get("k", "")))
+                return self._done(200, json.dumps(r, ensure_ascii=False).encode())
             if u.path in ("/tcc-ask", "/tcc-fda"):
                 if not _rl_ok("tcc", 6, 60): return self._reject_post(429)
                 if u.path == "/tcc-ask": return self._done(200, json.dumps({"started": bool(tcc_ask())}).encode())
@@ -3684,6 +3710,8 @@ class H(BaseHTTPRequestHandler):
                 if not (re.fullmatch(r"@\d+", _id or "") or _nm): return self._done(409, _WIN_MOVED)
                 _c, _b = _cell_restart(_w, _id, _nm, _f)
                 return self._done(_c, json.dumps(_b, ensure_ascii=False).encode())
+            if u.path == "/froots":   # 📌 등록한 미리보기 폴더 — 허브가 경로를 누를 때 · 설정에서 본다
+                return self._done(200, json.dumps({"roots": froots_list(), "home": os.path.realpath(os.path.expanduser("~"))}, ensure_ascii=False).encode())
             if u.path == "/tcc-status":   # 🔐 미리보기 폴더 허락 — 마지막 확인 결과만(보기만으로 허락 창을 안 띄운다 · wt_media.tcc_status)
                 return self._done(200, json.dumps(tcc_status(), ensure_ascii=False).encode())
             if u.path == "/version-info":
@@ -3925,6 +3953,9 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/agents":
                 if not _rl_ok("agents", 30, 20): return self._done(429)
                 return self._done(200, json.dumps(_cell_agents(), ensure_ascii=False).encode())
+            if u.path == "/cell-says":                  # 🗣 셀이 마지막에 한 말 한 줄(셀 목록 · 읽기 전용 · 4초 기억 · ②)
+                if not _rl_ok("cellsays", 40, 20): return self._done(429)
+                return self._done(200, json.dumps(_cell_says(), ensure_ascii=False).encode())
             if u.path == "/cellmodel":
                 if not _rl_ok("cellmodel", 30, 20): return self._done(429)
                 _cs = (q.get("set",[""])[0]); _cv = (q.get("v",[""])[0])

@@ -141,7 +141,46 @@ EFFARG=()
 if [ -n "$_eff" ] && [ ! -f "$HOME/.kkc-code/cc-ultracode-off" ]; then
   case "$_eff" in low|medium|high|xhigh|max) EFFARG=(--effort "$_eff") ;; esac
 fi
-# <<< EFFORT
+MODARG=()
+if [ -z "${_API_PROF:-}" ] && [ ! -f "$HOME/.kkc-code/cc-model-off" ] && [[ "${1:-}" =~ '^[0-9a-fA-F-]{36}$' ]] && command -v python3 >/dev/null 2>&1; then
+  _mdl="$(python3 - "$1" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" <<'PYMODEL' 2>/dev/null
+import glob, json, mmap, os, re, sys, time
+sid, cfg = sys.argv[1], sys.argv[2]
+hit = glob.glob(os.path.join(cfg, "projects", "*", sid + ".jsonl")) or glob.glob(os.path.expanduser("~/.claude/projects/*/" + sid + ".jsonl"))
+if not hit: sys.exit(0)
+FAM = re.compile(r"(?i)\b(opus|sonnet|haiku|fable)\b")
+SET = re.compile(r"\s*<local-command-stdout>Set model to ([^\n<]{1,120}?)(?: and saved as|</local|\s*\n|$)")
+def fam(s):
+    m = FAM.search(s or ""); return m.group(1).lower() if m else ""
+def chosen(o):   # 로컬 명령 출력 줄만 — 화면을 찍은 도구 결과 · 인용한 글 속 같은 문구는 고른 것이 아니다
+    if o.get("isSidechain"): return ""
+    if o.get("type") == "system" and o.get("subtype") == "local_command": c = o.get("content")
+    elif o.get("type") == "user": c = (o.get("message") or {}).get("content")
+    else: return ""
+    m = SET.match(re.sub(r"\x1b\[[0-9;]*m", "", c)) if isinstance(c, str) else None
+    return fam(m.group(1)) if m else ""
+def answered(o):
+    m = o.get("message") or {}
+    return fam(m.get("model")) if o.get("type") == "assistant" and not o.get("isSidechain") and not str(m.get("model") or "").startswith("<") else ""
+def last(mm, mark, pick, until):   # 뒤에서부터 표식이 든 줄만 연다(수백 MB 기록도 1초 안)
+    end = len(mm)
+    while time.time() < until:
+        k = mm.rfind(mark, 0, end)
+        if k < 0: return ""
+        a = mm.rfind(b"\n", 0, k) + 1; b = mm.find(b"\n", k); b = len(mm) if b < 0 else b
+        try: v = pick(json.loads(mm[a:b].decode("utf-8", "replace")))
+        except Exception: v = ""
+        if v: return v
+        end = a
+    return ""
+with open(max(hit, key=os.path.getmtime), "rb") as f:
+    mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ); t = time.time()
+    print(last(mm, b"Set model to ", chosen, t + 4) or last(mm, b'"assistant"', answered, t + 6))
+PYMODEL
+)"
+  case "$_mdl" in opus|sonnet|haiku|fable) MODARG=(--model "$_mdl"); echo "[resume-cell] 모델: $_mdl(최신 판)" ;; esac
+fi
+# <<< MODEL
 if [ -n "$TMUX_PANE" ] && [ -n "$_eff" ] && [ ${#EFFARG[@]} -eq 0 ] && [ ! -f "$HOME/.kkc-code/cc-ultracode-off" ]; then
   _tmux="/opt/homebrew/bin/tmux"; [ -x "$_tmux" ] || _tmux="$(command -v tmux)"
   ( for _i in {1..40}; do
@@ -180,13 +219,13 @@ _perm="$(tr -d ' \t\r\n' < "$HOME/.kkc-code/claude-perm" 2>/dev/null)"   # 공�
 PERMARG=(); case "$_perm" in acceptEdits|auto|bypassPermissions|manual|dontAsk|plan) PERMARG=(--permission-mode "$_perm");; esac
 SID="${1:-}"
 if [ -n "$SID" ] && [ "$SID" != "none" ]; then
-  "${CBN[@]}" --resume "$SID" "${PERMARG[@]}" "${EFFARG[@]}" "${MCPARG[@]}" "${NAMEARG[@]}" \
-    || "${CBN[@]}" --resume "$SID" --fork-session "${PERMARG[@]}" "${EFFARG[@]}" "${MCPARG[@]}" "${NAMEARG[@]}" \
+  "${CBN[@]}" --resume "$SID" "${PERMARG[@]}" "${MODARG[@]}" "${EFFARG[@]}" "${MCPARG[@]}" "${NAMEARG[@]}" \
+    || "${CBN[@]}" --resume "$SID" --fork-session "${PERMARG[@]}" "${MODARG[@]}" "${EFFARG[@]}" "${MCPARG[@]}" "${NAMEARG[@]}" \
     || { [ "${CLAUDE_CODE_EXPERIMENTAL_CODE_MODE:-}" = "1" ] && echo "[resume-cell] 코드 모드로 못 이어 보통 도구로 이어 연다" \
-         && { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 "${CBN[@]}" --resume "$SID" "${PERMARG[@]}" "${EFFARG[@]}" "${MCPARG[@]}" "${NAMEARG[@]}" \
-              || CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 "${CBN[@]}" --resume "$SID" --fork-session "${PERMARG[@]}" "${EFFARG[@]}" "${MCPARG[@]}" "${NAMEARG[@]}"; }; } \
-    || "${CBN[@]}" "${PERMARG[@]}" "${EFFARG[@]}" "${MCPARG[@]}" "${NAMEARG[@]}"
+         && { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 "${CBN[@]}" --resume "$SID" "${PERMARG[@]}" "${MODARG[@]}" "${EFFARG[@]}" "${MCPARG[@]}" "${NAMEARG[@]}" \
+              || CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 "${CBN[@]}" --resume "$SID" --fork-session "${PERMARG[@]}" "${MODARG[@]}" "${EFFARG[@]}" "${MCPARG[@]}" "${NAMEARG[@]}"; }; } \
+    || "${CBN[@]}" "${PERMARG[@]}" "${MODARG[@]}" "${EFFARG[@]}" "${MCPARG[@]}" "${NAMEARG[@]}"
 else
-  "${CBN[@]}" "${PERMARG[@]}" "${EFFARG[@]}" "${MCPARG[@]}" "${NAMEARG[@]}"
+  "${CBN[@]}" "${PERMARG[@]}" "${MODARG[@]}" "${EFFARG[@]}" "${MCPARG[@]}" "${NAMEARG[@]}"
 fi
 exec /bin/zsh -l

@@ -534,8 +534,10 @@ def _bulk_cmd_seen(p, off, cmd):
         if b"command-name" not in ln and b"local-command-stdout" not in ln: continue
         try: o = json.loads(ln)
         except Exception: continue
-        if not isinstance(o, dict) or o.get("type") != "user": continue
-        c = (o.get("message") or {}).get("content")
+        if not isinstance(o, dict): continue
+        if o.get("type") == "user": c = (o.get("message") or {}).get("content")
+        elif o.get("type") == "system" and o.get("subtype") == "local_command": c = o.get("content")
+        else: continue
         t = c if isinstance(c, str) else (" ".join(x.get("text", "") for x in c if isinstance(x, dict)) if isinstance(c, list) else "")
         if "<command-name>%s</command-name>" % name in t: want = True; continue
         if want and "<local-command-stdout>" in t:
@@ -576,7 +578,9 @@ def _bulk_follow(items, d, wait=None, gap=None):
         if got:
             good, lbl = _bulk_cmd_label(kd, cm, out)
             if not good: it["bad"] = 1
-        else: lbl = lb + " 보냄"
+        else:
+            lbl = lb + " 보냄(확인 못 함)"
+            if kd in ("모델", "effort"): it["bad"] = 1
         it["done"][-1] = (kd, cm, lbl)
     def finish(w, it):
         x = d["results"][it["k"]]
@@ -661,7 +665,7 @@ def _bulk_follow(items, d, wait=None, gap=None):
                     if off is not None:
                         it["chk"] = {"p": p, "off": off, "cmd": cm, "kind": kd, "until": time.time() + _BULK_VERIFY}
                         _bulk_set(x, msg=line(it, "확인 중")); continue
-                    if kd in ("모델", "effort"): it["done"][-1] = (kd, cm, lb + " 보냄")   # 기록을 못 찾았다 — 성공으로 적지 않는다
+                    if kd in ("모델", "effort"): it["done"][-1] = (kd, cm, lb + " 보냄(확인 못 함)"); it["bad"] = 1   # 기록을 못 찾았다 — 성공으로 적지 않는다
                     if not it["cmds"]: finish(w, it)
                     else: _bulk_set(x, msg=line(it, "넣는 중"))
                     continue

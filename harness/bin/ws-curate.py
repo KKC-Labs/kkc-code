@@ -42,6 +42,7 @@ RULES = [
     ("MAP",  r"정본|지도|상세는|상세·|참조|문서 위치|어디에|색인"),
     ("DONE", r"완료|처리함|해결 [①-⑳0-9]"),
 ]
+MK_LINES = ("<!-- BRIEF:START -->", "<!-- BRIEF:END -->")   # 표식만 있는 줄(앞뒤 공백 뺀 꼴)
 HEAD = re.compile(r"^(#{2,4})\s+(.*)$")
 
 # 예산을 넘겨서라도 반드시 상시로 남길 것 — 빠지면 사고가 나는 종류.
@@ -230,7 +231,7 @@ def render(lines, secs, keep):
     starts = {s["start"]: s for s in keep}
     ends   = {s["keep_until"]: s for s in keep}
     for i, l in enumerate(lines):
-        is_marker = ("BRIEF:START" in l) or ("BRIEF:END" in l)
+        is_marker = l.strip() in MK_LINES
         if i in starts: out.append("<!-- BRIEF:START -->")
         if not is_marker: out.append(l)                # 옛 마커 본문만 버리고 새로 두른다
         if i in ends:   out.append("<!-- BRIEF:END -->")
@@ -431,8 +432,8 @@ def main():
         if PTR_B in l: _on = False; continue
         if _on and is_generated_ptr_line(l): continue
         _raw.append(l)
-    a = collections.Counter(l for l in _raw if "BRIEF:START" not in l and "BRIEF:END" not in l and l.strip())
-    b = collections.Counter(l for l in new  if "BRIEF:START" not in l and "BRIEF:END" not in l and l.strip())
+    a = collections.Counter(l for l in _raw if l.strip() not in MK_LINES and l.strip())
+    b = collections.Counter(l for l in new  if l.strip() not in MK_LINES and l.strip())
     lost = a - b
     if lost:
         fails.append("무손실 실패 — 사라진 줄 %d종: %s" % (len(lost), list(lost)[0][:60]))

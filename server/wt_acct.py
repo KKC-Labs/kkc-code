@@ -160,7 +160,7 @@ def _grants_fetch(label):
     req = None
     if not isinstance(body, dict): return None, "응답 꼴 이상"
     ce = body.get("cedar_ember")
-    if not isinstance(ce, dict): return [], ""                       # 그 계정엔 초기화권 기능이 없다(빈 목록 = 「없음」 · limit-reset-check 와 같은 읽기)
+    if not isinstance(ce, dict): return None, "응답에 초기화권 칸이 없음"
     grs = ce.get("grants")
     if grs is None: grs = []
     if not isinstance(grs, list): return None, "응답 꼴 이상(grants)"

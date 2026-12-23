@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import collections, hashlib, json, os, re, subprocess, threading, time
 from wt_base import JOBS, LAYOUT_F, SOCK, TMUX, _ANSI, _PROJDIR
-from wt_sid import _sid_for_win, _sid_headless
+from wt_sid import _agent_state_load, _sid_for_win, _sid_headless
 
 def _last_rec_ts(path, win=400000):
     """transcript의 **마지막 완전한 JSON 레코드**의 timestamp. 거대 줄 대비 창을 넓혀가며 찾는다."""
@@ -503,7 +503,7 @@ def _cell_record(win, q="", n="", want="", sig="", older="", pg=""):
                     continue
                 role = "peer"
             _pc = _cmd_i; _cmd_i = None     # M3: 결과는 **바로 앞 기록**이 명령일 때만 붙인다
-            c = m.get("content"); txt = ""; tools = []; _ask = 0
+            c = m.get("content"); txt = ""; tools = []; _ask = 0; _said = isinstance(c, str)
             if role != "assistant" and not (isinstance(c, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in c)): _rp = None
             _tur = o.get("toolUseResult")
             if role == "user" and isinstance(c, list) and isinstance(_tur, dict) and isinstance(_tur.get("answers"), dict) and isinstance(_tur.get("questions"), list) \
@@ -516,7 +516,7 @@ def _cell_record(win, q="", n="", want="", sig="", older="", pg=""):
             elif isinstance(c, list):
                 for b in c:
                     if not isinstance(b, dict): continue
-                    if b.get("type") == "text" and isinstance(b.get("text"), str): txt += b["text"]
+                    if b.get("type") == "text" and isinstance(b.get("text"), str): txt += b["text"]; _said = True
                     elif b.get("type") == "thinking" and isinstance(b.get("thinking"), str) and b["thinking"].strip():
                         txt += ("\n\n" if txt.strip() else "") + b["thinking"].strip()[:2000] + "\n\n"   # 뒤에 글이 오면 문단을 가른다(끝 공백은 아래 strip)
                     elif b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion" and isinstance(b.get("input"), dict):
@@ -592,6 +592,7 @@ def _cell_record(win, q="", n="", want="", sig="", older="", pg=""):
             if len(txt) > 8000: _row["cut"] = len(txt)                                   # 잘렸으면 원래 길이를 알려 화면이 표시하게
             if tools: _row["tools"] = tools
             if _ask and role == "assistant": _row["ask"] = 1
+            if role == "assistant" and _said and m.get("stop_reason") == "end_turn": _row["end"] = 1
             if _from: _row["from"] = _from
             if role in ("user", "peer") and _pend:
                 _hit = False
@@ -785,3 +786,70 @@ def _rec_wait(win, n, want, sig, secs, touch=None):
             time.sleep(0.2)
     finally:
         with _REC_WAIT_LOCK: _REC_WAIT["n"] -= 1
+
+_SAY_MEM = {}                                   # sid → (경로, 크기, 수정 시각, {"x": 글, "ts": 초})
+_SAY_OUT = {"t": 0.0, "d": {"win": {}}}
+_SAY_LOCK = threading.Lock()
+_SAY_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_SAY_PATH = re.compile(r"^(?:~|/)[^\s]*/[^\s]*$")
+def _say_line(md, lim=90):
+    """마크다운 답 → 한 줄. 제목 · 표 · 코드 · 경로만 있는 줄은 건너뛰고 첫 문장(짧으면 다음 문장까지). 쓸 줄이 없으면 제목이라도."""
+    t = re.sub(r"```[\s\S]*?(?:```|$)", "\n", str(md or "")); heads, parts = [], []
+    for raw in t.split("\n"):
+        s = raw.strip()
+        if not s or s[0] == "|" or s[0] == "<" or re.match(r"^[-*_=]{3,}$", s) or _SAY_PATH.match(s.strip("`")) or _SECRETISH.search(s): continue
+        h = s[0] == "#"
+        s = _SAY_LINK.sub(r"\1", s); s = re.sub(r"^(?:[#>\s]+|[-*•]\s+|\d+[.)]\s+)+", "", s); s = re.sub(r"\*\*|__|`", "", s).strip(" -·")
+        if not s: continue
+        (heads if h else parts).append(s)
+        if len(parts) >= 4: break
+    out = ""
+    for s in (x for p in (parts or heads) for x in re.split(r"(?<=[.!?])\s+", p)):
+        out = (out + " " + s).strip()
+        if len(out) >= 16: break
+    out = re.sub(r"\s+", " ", out)
+    if out.endswith(".") and not out.endswith(".."): out = out[:-1]
+    return out if len(out) <= lim else out[:lim - 1].rstrip() + "…"
+def _say_tail(p, sz, since=0):
+    """그 기록의 마지막 답(본 대화 · 글이 든 것)과 시각. 못 찾으면 None. since = 앞서 읽은 크기(그 뒤만 본다 · 걸친 줄 몫을 조금 더)."""
+    for tb in ((min(sz - since + _REC_BIG, 30000000),) if 0 < since <= sz else (400000, 4000000, 30000000)):
+        with open(p, "rb") as f:
+            f.seek(max(0, sz - tb)); buf = f.read()
+        ls = buf.split(b"\n")
+        for ln in reversed(ls[1:] if sz > tb else ls):
+            if len(ln) > _REC_BIG or b'"assistant"' not in ln or b'"text"' not in ln: continue
+            try: o = json.loads(ln.decode("utf-8", "replace"))
+            except Exception: continue
+            m = o.get("message") if isinstance(o, dict) and isinstance(o.get("message"), dict) else {}
+            if o.get("type") != "assistant" or m.get("role") != "assistant" or o.get("isSidechain") or str(m.get("model") or "").startswith("<"): continue
+            c = m.get("content")
+            x = _say_line("\n".join(b.get("text") or "" for b in c if isinstance(b, dict) and b.get("type") == "text") if isinstance(c, list) else c)
+            if x: return {"x": x, "ts": int(_ts_ms(o.get("timestamp")) or 0) // 1000}
+        if sz <= tb: break
+    return None
+def _cell_says():
+    """{"win": {창 번호: {"n": 이름, "x": 한 줄, "ts": 초}}} — 4초 기억 · 한 번에 하나만 잰다(겹치면 직전 값)."""
+    if time.time() - _SAY_OUT["t"] < 4 or not _SAY_LOCK.acquire(blocking=not _SAY_OUT["t"]): return _SAY_OUT["d"]
+    try:
+        import glob as _g
+        try: lay = json.load(open(LAYOUT_F))
+        except Exception: lay = []
+        st = _agent_state_load().get("win"); st = st if isinstance(st, dict) else {}; win = {}; live = set()
+        for w in (lay if isinstance(lay, list) else []):
+            if not isinstance(w, dict): continue
+            i, n = str(w.get("i") or ""), w.get("n") or ""; e = st.get(i); e = e if isinstance(e, dict) else {}
+            sid = str((e.get("sid") if e.get("name") == n else "") or w.get("sid") or "")
+            if not i or not re.match(r"^[0-9a-f-]{36}$", sid) or _sid_headless(sid): continue
+            live.add(sid); old = _SAY_MEM.get(sid)
+            try:
+                p = old[0] if old and os.path.exists(old[0]) else (_g.glob(os.path.join(_PROJDIR, "*", sid + ".jsonl")) or [""])[0]
+                if not p: continue
+                fs = os.stat(p)
+                if not old or old[:3] != (p, fs.st_size, fs.st_mtime_ns):
+                    old = (p, fs.st_size, fs.st_mtime_ns, _say_tail(p, fs.st_size, old[1] if old and old[3] and old[0] == p else 0) or (old[3] if old else None)); _SAY_MEM[sid] = old
+            except Exception: pass
+            if old and old[3]: win[i] = dict(old[3], n=n)
+        for k in [k for k in _SAY_MEM if k not in live]: _SAY_MEM.pop(k, None)
+        _SAY_OUT["d"] = {"win": win}; _SAY_OUT["t"] = time.time()
+        return _SAY_OUT["d"]
+    finally: _SAY_LOCK.release()

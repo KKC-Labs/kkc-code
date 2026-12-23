@@ -113,7 +113,8 @@ def sids_in_use(exclude_win=""):
                 busy[m.group(1)] = win
                 break
     try:
-        st = json.load(open(HOME + "/Library/Application Support/kkc-code/webterm-agent-state.json"))
+        _asf = [p for p in (HOME + "/Library/Application Support/kkc-code/webterm-agent-state.json", HOME + "/Library/Application Support/webterm/webterm-agent-state.json") if os.path.exists(p)]
+        st = json.load(open(_asf[0]))
         for win, w in (st.get("win") or {}).items():
             if exclude_win and str(win) == str(exclude_win):
                 continue
@@ -181,6 +182,14 @@ def wf_alive(sid, pane_pid):
     if r.returncode != 0:
         return ""
     return ((r.stdout or "").strip().splitlines() or ["있음"])[0][:90]
+
+
+def ver_ge(a, b):
+    ""
+    try:
+        return tuple(int(x) for x in str(a).split(".")) >= tuple(int(x) for x in str(b).split("."))
+    except Exception:
+        return False
 
 
 def running_version(pane_pid):
@@ -308,8 +317,8 @@ def main():
         if not ver:
             skipped.append("%s(%s) 실행버전 불명" % (win, name))
             continue
-        if ver == inst and not FORCE:
-            skipped.append("%s(%s) 이미 %s" % (win, name, inst))
+        if ver_ge(ver, inst) and not FORCE:
+            skipped.append("%s(%s) 이미 %s" % (win, name, ver))
             continue
         if now - mtime < FRESH:
             skipped.append("%s(%s) 방금까지 대화중(하위 에이전트 기록 포함)" % (win, name))
@@ -375,13 +384,13 @@ def main():
         for item in fired:
             w = FIRED_ID.get(item, "")
             v = running_version(pids2.get(w, "0"))
-            if v != inst:
+            if not ver_ge(v, inst):
                 # 아직 부팅 중일 수 있다 — 한 번 더 여유를 준다(대용량 트랜스크립트는 로드가 길다)
                 time.sleep(20)
                 CHILDREN.clear(); CHILDREN.update(child_map())
                 pids2 = pane_pids_id()
                 v = running_version(pids2.get(w, "0"))
-            if v != inst:
+            if not ver_ge(v, inst):
                 dead.append("%s[실행=%s]" % (item, v or "불명"))
 
     # ★낡았는데 자동으로는 못 쏘는 셀(sid불명·근거약함·작업중)은 그냥 두면 **영원히 썩는다.**
@@ -391,7 +400,7 @@ def main():
         if data and "내용매칭" in status:
             continue
         v = running_version(pids.get(win, "0"))
-        if v and v != inst:
+        if v and not ver_ge(v, inst):
             stuck.append("%s(%s) %s" % (win, name, v))
     nag = os.path.join(MARKD, ".nightly-stuck-" + inst)
     if stuck and not DRY and not os.path.exists(nag):

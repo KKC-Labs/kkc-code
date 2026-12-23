@@ -67,6 +67,7 @@ harness/bin/wf-harvest-live.py	.kkc-code/wf-harvest-live.py
 harness/bin/wf-health.py	.kkc-code/wf-health.py
 harness/bin/cc-profile-add.sh	.kkc-code/cc-profile-add.sh
 harness/bin/push-send.mjs	Library/Application Support/kkc-code/push/push-send.mjs
+harness/bin/sensitive.mjs	Library/Application Support/kkc-code/push/sensitive.mjs
 harness/bin/webterm-restore.py	Library/Application Support/kkc-code/webterm-restore.py
 harness/bin/claude-webterm.sh	Library/Application Support/kkc-code/claude-webterm.sh
 harness/bin/webterm.tmux.conf	Library/Application Support/kkc-code/webterm.tmux.conf

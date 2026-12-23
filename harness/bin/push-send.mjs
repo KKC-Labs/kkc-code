@@ -9,6 +9,11 @@ for await (const c of process.stdin) payload += c;
 let p = {};
 try { p = JSON.parse(payload.trim() || "{}") || {}; } catch {}
 if (!p.title) p.title = "Claude Code";
+let MASKED = "none";
+try {
+  const { maskSensitive } = await import("./sensitive.mjs");
+  for (const k of ["title", "body"]) if (typeof p[k] === "string") { const m = maskSensitive(p[k]); if (m !== p[k]) { p[k] = m; MASKED = "yes"; } else if (MASKED === "none") MASKED = "no"; }
+} catch {}
 
 const KINDS = new Set(["done", "ask", "alarm"]);
 const TAGS = new Set(["qa-update-watch"]);
@@ -33,7 +38,7 @@ function log(rec) {
 }
 const kind = kindOf(p);
 const allow = KINDS.has(kind) || TAGS.has(String(p.tag || ""));
-const rec = { kind: kind || "?", tag: String(p.tag || "").slice(0, 40), title: String(p.title).slice(0, 80) };
+const rec = { kind: kind || "?", tag: String(p.tag || "").slice(0, 40), title: String(p.title).slice(0, 80), mask: MASKED };
 if (kind === "ask" || kind === "done") p.icon = "./push-" + kind + ".png";
 delete p.kind;   // 폰(서비스 워커)으로 가는 내용은 예전과 똑같이
 if (!allow) {

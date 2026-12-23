@@ -26,13 +26,19 @@ function measure(t) {
 }
 function isEnglish(m) { return m.W >= 5 && m.W > m.H; }
 
+function isGuardBlock(o) {
+  const c = o.message && o.message.content;
+  if (!Array.isArray(c)) return false;
+  return c.some(x => x && x.type === 'tool_result' && x.is_error && /방금 쓴 글이 영어입니다/.test(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')));
+}
+let AFTER_BLOCK = false;
 function latestText(tp) {
   try {
     if (!tp || !fs.existsSync(tp)) return '';
     const fd = fs.openSync(tp, 'r'), sz = fs.fstatSync(fd).size, n = Math.min(sz, 262144), buf = Buffer.alloc(n);
     fs.readSync(fd, buf, 0, n, sz - n); fs.closeSync(fd);
     const lines = buf.toString('utf8').split('\n'), parts = [];
-    let got = false;
+    let got = false, after = false;
     for (let i = lines.length - 1; i >= 0; i--) {
       let o; try { o = JSON.parse(lines[i]); } catch (e) { continue; }   // 첫 줄은 잘려 있을 수 있다
       if (o.type === 'user') {
@@ -40,6 +46,8 @@ function latestText(tp) {
         const c = o.message && o.message.content;
         const tool = Array.isArray(c) && c.some(x => x && x.type === 'tool_result');
         if (!tool && !o.isMeta) break;                                    // 사람 입력 — 그 앞은 앞 턴
+        // 묶음 뒤에 이 훅의 막힘이 있으면 그 묶음은 막힌 걸 알기 전에 쓴 글이다
+        if (isGuardBlock(o)) after = true;
         continue;                                                         // 도구 결과·시스템 알림은 건너뛴다
       }
       if (o.type !== 'assistant' || o.isSidechain) continue;
@@ -48,6 +56,7 @@ function latestText(tp) {
       const t = cs.filter(x => x && x.type === 'text' && x.text).map(x => x.text).join('\n');
       if (t) { parts.unshift(t); got = true; }
     }
+    if (after && got) { AFTER_BLOCK = true; return ''; }
     return parts.join('\n');
   } catch (e) { return ''; }
 }
@@ -146,7 +155,7 @@ try {
   try { if (fs.statSync(LOG).size > 262144) { const s = fs.readFileSync(LOG, 'utf8'); fs.writeFileSync(LOG, s.slice(s.length >> 1).replace(/^[^\n]*\n/, '')); } } catch (e) {}
   // 글이 없는 도구 호출도 남긴다(none) — PreToolUse 시점에 방금 쓴 글이 대화기록에 벌써 들어와 있는지를 이 기록으로 확인한다
   fs.appendFileSync(LOG, JSON.stringify({ t: new Date().toISOString(), ev: ev, tool: d.tool_name || '', sid: String(d.session_id || '').slice(0, 8),
-                                          H: m.H, W: m.W, d: eng ? 'block' : (again ? 'again' : (text ? 'ok' : 'none')),
+                                          H: m.H, W: m.W, d: eng ? 'block' : (again ? 'again' : (AFTER_BLOCK ? 'after' : (text ? 'ok' : 'none'))),
                                           L: sendLen >= 0 ? sendLen : undefined, n: notice ? 1 : undefined,
                                           s: STREAK_HINT && ev === 'PreToolUse' && !eng ? streak.n : undefined, p: streak.post ? 1 : undefined, k: hint ? 1 : undefined }) + '\n');
 } catch (e) {}

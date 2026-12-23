@@ -126,11 +126,13 @@ process.stdin.on("end", () => {
   const rec = { ts: new Date().toISOString(), event: ev, session: sid, from_model: from || null, to_model: to || null,
                 source: src || null, cwd: process.cwd(), pane: process.env.TMUX_PANE || null, action: "log", raw: p || buf.slice(0, 8000) };
 
+  // 사용자가 시킨 전환 — /model 이름(command) · 선택창(picker). 그 밖(auto 등)은 강등 후보.
+  const byUser = src === "command" || src === "picker";
   // ①은 항상. ②③④는 Post + 비사용자 전환에서만.
   // 사용자가 직접 5계열로 되돌리면(=수동 개입) 그 셀 백오프를 해제해 다시 감시 대상으로.
-  if (ev === "PostModelSwitch" && src === "command" && is5(to)) rec.rearm = rearm(sid);
+  if (ev === "PostModelSwitch" && byUser && is5(to)) rec.rearm = rearm(sid);
 
-  if (ev === "PostModelSwitch" && src && src !== "command") {
+  if (ev === "PostModelSwitch" && src && !byUser) {
     const downgrade = is5(from) && isOpus4(to);
     const short = shortName(from);
     let action = "alert", tgt = short;

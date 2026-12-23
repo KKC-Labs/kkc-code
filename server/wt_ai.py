@@ -161,15 +161,6 @@ def _ai_agy_parse(txt):
 def _ai_pick_mod():
     """고르는 규칙(셀 도구 폴더의 agy 계정 고르기 파일) — 없으면 None(그 기기엔 「알아서 고르기」가 없다 · 공개판도). 바뀌면 다시 읽는다."""
     return None   # 공개판: 계정 고르기 도구가 없다(알아서 고르기 스위치도 안 보인다)
-    try: mt = os.path.getmtime(p)
-    except OSError: return None
-    c = _AI_PICK.get("m")
-    if c and c[0] == mt: return c[1]
-    try:
-        import importlib.util
-        sp = importlib.util.spec_from_file_location("agy_pick_hub", p); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
-    except Exception: return None
-    _AI_PICK["m"] = (mt, m); return m
 _AI_PICK = {}
 def _ai_auto():
     """「알아서 고르기」 — 안 정했으면 켬(agy_pick.auto 와 같은 규칙)."""

@@ -13,10 +13,37 @@ def inbox(c):
     return "" if len(r)<2 else "\n".join(L[r[-2]+1:r[-1]]).strip().lstrip("❯").strip()
 def pdir(cwd):
     k=re.sub(r"[^A-Za-z0-9]","-",cwd.lstrip("/")); return os.path.join(HOME,".claude","projects","-"+k if k else "-")
+def _own(line,s):
+    ""
+    try: o=json.loads(line)
+    except Exception: return False
+    c=(o.get("message") or {}).get("content")
+    if o.get("type")=="user" and isinstance(c,str): return s in c
+    if o.get("type") not in ("assistant","user") or not isinstance(c,list): return False
+    return any(isinstance(b,dict) and b.get("type")=="text" and s in (b.get("text") or "") for b in c)
 def tailhas(f,s):
     p=subprocess.Popen(["tail","-c","20000000",f],stdout=subprocess.PIPE)
-    r=subprocess.run(["grep","-q","-F","--",s],stdin=p.stdout); p.stdout.close(); p.wait()
-    return r.returncode==0
+    g=subprocess.Popen(["grep","-a","-F","--",s],stdin=p.stdout,stdout=subprocess.PIPE); p.stdout.close()
+    ok=False
+    for ln in g.stdout:
+        if _own(ln.decode("utf-8","replace"),s): ok=True; break
+    g.stdout.close(); g.wait(); p.wait()
+    return ok
+_TCACHE={}
+def title_ok(f,name):
+    ""
+    k=(f,name)
+    if k in _TCACHE: return _TCACHE[k]
+    p=subprocess.Popen(["tail","-c","20000000",f],stdout=subprocess.PIPE)
+    r=subprocess.run(["grep","-a","-o","-E",'"type":"custom-title","customTitle":"[^"]*"'],stdin=p.stdout,capture_output=True); p.stdout.close(); p.wait()
+    mine=other=0
+    def _is(t,nm): return t==nm or t.startswith(nm+"-")
+    for l in r.stdout.decode("utf-8","replace").splitlines():
+        t=l.split('"customTitle":"',1)[-1][:-1]
+        if _is(t,name): mine+=1
+        elif any(_is(t,o) for o in NAMES if o!=name): other+=1
+    _TCACHE[k]=(mine>=other)
+    return _TCACHE[k]
 # 화면에만 있고 트랜스크립트엔 없는 것들 — 이걸 후보로 쓰면 영영 못 맞춘다.
 _UI = re.compile(r"^(Read|Wrote|Listed|Referenced file|Skills restored|Update installed"
                  r"|Bash\(|Search\(|Grep\(|Glob\(|Edit\(|Write\(|Task\(|Todo)")
@@ -44,7 +71,12 @@ try:
         if len(f)>=2: pins[f[0]]=f[1]
 except FileNotFoundError: pass      # 핀이 하나도 없는 기계(맵 파일 없음) — 예전엔 여기서 죽어 계획이 통째로 안 나왔다
 rows=[]
-for l in tm("list-windows","-t","claude","-F","#{window_id}|#{window_index}|#{window_name}|#{pane_pid}|#{pane_current_path}").splitlines():
+WL=tm("list-windows","-t","claude","-F","#{window_id}|#{window_index}|#{window_name}|#{pane_pid}|#{pane_current_path}").splitlines()
+NAMES=set(pins)      # 셀 이름 전부(title_ok 의 「다른 셀 이름」) — 지금 창 이름 + 셀 핀 표
+for _l in WL:
+    try: NAMES.add(_l.split("|",2)[2].rsplit("|",2)[0])
+    except IndexError: pass
+for l in WL:
     try:
         wid,w,_rest=l.split("|",2); name,pp,cwd=_rest.rsplit("|",2)      # 이름에 「|」가 있어도 양 끝에서 자른다
     except ValueError: continue
@@ -69,6 +101,7 @@ for l in tm("list-windows","-t","claude","-F","#{window_id}|#{window_index}|#{wi
     ps_probe=psid(pp)
     for t in ss[::-1][:14]:
         h=[f for f in pool if tailhas(f,t)]
+        h=[f for f in h if title_ok(f,name)]
         if len(h)==1: sid=os.path.basename(h[0])[:-6]; how="내용매칭"; break
         if len(h)>1 and ps_probe and any(os.path.basename(f)[:-6]==ps_probe for f in h):
             sid=ps_probe; how="내용매칭+ps교차"; break
@@ -76,7 +109,7 @@ for l in tm("list-windows","-t","claude","-F","#{window_id}|#{window_index}|#{wi
         ps_=psid(pp); now=time.time()
         live=[f for f in pool if now-os.path.getmtime(f)<3600]
         if ps_ and len(live)==1 and os.path.basename(live[0])[:-6]==ps_: sid=ps_; how="이중신호"
-        elif ps_ and any(os.path.basename(f)[:-6]==ps_ for f in pool) and len(live)<=1: sid=ps_; how="ps+단독"
+        elif ps_ and any(os.path.basename(f)[:-6]==ps_ for f in pool) and not live: sid=ps_; how="ps+단독"
     if not sid: rows.append([w,name,"sid불명(제외)",None]); continue
     p2=prof(pp); pin=pins.get(name,"")
     if pin and p2!=pin: rows.append([w,name,"계정불일치(제외) %s≠%s"%(p2,pin),None]); continue

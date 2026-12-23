@@ -460,7 +460,8 @@ def _usage_all():
         _cs = _prof_cap_state(l)
         if _cs: e["cap"] = {"cap": _cs["cap"], "over": 1 if _cs["over"] else 0, "soft": 1 if _cs.get("soft") else 0, "why": _cs["why"]}
         out.append(e)
-        if max(file_ts, scr_ts) < now - (_CU_FRESH_MS / 1000.0) or scr.get("relogin"): need_scrape = True   # 최신 소스도 스테일 → 스크레이프 · 🔑 로그인 끝 표시가 있어도
+        if max(file_ts, scr_ts) < now - (_CU_FRESH_MS / 1000.0) or scr.get("relogin"):   # 최신 소스도 스테일 → 스크레이프 · 🔑 로그인 끝 표시가 있어도
+            if now >= (scr.get("next") or 0) and (scr.get("relogin") or now - (scr.get("tried") or scr_ts) >= globals().get("_UALL_TTL", 600)): need_scrape = True
     if need_scrape and not _uall["refreshing"]:
         threading.Thread(target=_usage_all_refresh, daemon=True).start()
     _sw = globals().get("_acct_add_sweep")
