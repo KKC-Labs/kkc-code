@@ -169,6 +169,7 @@ if (!eng) {
 }
 seenAdd(key);
 const why = '🇰🇷 방금 쓴 글이 영어입니다(영어 단어 ' + m.W + ' · 한글 ' + m.H + '자). 사용자께 드리는 말은 항상 한국어 합니다체로 씁니다 — 코드·명령·식별자만 원문으로.';
-if (ev === 'Stop') process.stderr.write(why + '\n방금 답을 한국어로 다시 써서 끝내 주세요(내용은 그대로, 언어만).\n');
-else process.stderr.write(why + '\n이 도구는 막았습니다. 방금 쓴 글을 한국어로 다시 쓴 뒤 도구를 다시 부르세요.\n');
+const keep = '\n사용자가 영어 글(메일 · 번역 · 영문 카피)을 부탁하신 것이면 그 글은 바꾸지 말고 코드 블록(```)에 원문 그대로 넣고, 설명만 한국어로 쓰세요.\n';
+if (ev === 'Stop') process.stderr.write(why + '\n방금 답을 한국어로 다시 써서 끝내 주세요(내용은 그대로, 언어만).' + keep);
+else process.stderr.write(why + '\n이 도구는 막았습니다. 방금 쓴 글을 한국어로 다시 쓴 뒤 도구를 다시 부르세요.' + keep);
 process.exit(2);

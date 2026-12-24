@@ -2,7 +2,7 @@
 ""
 import json, os, shutil, sys
 
-MAX_ENTRIES = 400
+MAX_ENTRIES = 20000
 
 
 def do_list(d, out):

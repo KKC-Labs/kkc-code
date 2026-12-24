@@ -119,8 +119,8 @@ The installer may ask: whether to turn on the phone address (if Tailscale is the
 
 Try it: ask the first cell "Suggest two names for a to-do app and ask me which one I prefer", then answer from "Needs answer" on your phone.
 
-- **Update**: in the cloned `kkc-code` folder, `git pull && ./install.sh` (settings, history and passkeys are kept; edited settings get the new version as `.new`)
-- **Uninstall**: `./install.sh --uninstall` (stops the services and moves the app folder aside; passkeys, history and running cells remain)
+- **Update**: in the cloned `kkc-code` folder, `git pull && ./install.sh` (settings, history, passkeys and the port are kept; the rulebook and skills you haven't edited are updated, edited ones get the new version as `.new`)
+- **Uninstall**: `./install.sh --uninstall` (stops the services and moves the app files aside; added accounts, attachments, passkeys, history and running cells stay in place)
 
 ## Troubleshooting
 

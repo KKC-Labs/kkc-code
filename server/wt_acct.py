@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 import hashlib, json, os, re, subprocess, threading, time
-from wt_base import CLAUDE, HOME, SESS, SOCK, TMUX
+from wt_base import CLAUDE, HOME, SESS, SOCK, TMUX, _put_file
 from wt_sid import _agent_state_load
 from wt_cell import (_PROF_DIR, _active_prof, _cell_claude_start, _cell_sid, _cells_wf, _map_pins, _prof_cap_state, _tgt_lock, _wf_running)
+from wt_say import _draft_block, _drafts_of
 
 _acct_cache = {"t": 0.0, "data": None}
 MAP_LOCK = threading.Lock()
@@ -54,7 +55,7 @@ def _prof_meta(label, live=False):
          "loggedIn": bool(s.get("loggedIn"))}
     try:
         if m.get("email"):
-            with open(mp, "w") as f: json.dump(m, f)
+            _put_file(mp, json.dumps(m))
     except Exception:
         pass
     return m
@@ -342,7 +343,7 @@ def _removed_add(label, email):
     try:
         lst = [x for x in _removed_load() if x.get("label") != label]
         lst.insert(0, {"label": label, "email": email or "", "ts": int(time.time())})
-        tmp = "%s.tmp%d-%d" % (_REMOVED_F, os.getpid(), threading.get_ident()); json.dump(lst[:10], open(tmp, "w", encoding="utf-8"), ensure_ascii=False); os.replace(tmp, _REMOVED_F)
+        _put_file(_REMOVED_F, json.dumps(lst[:10], ensure_ascii=False))
     except Exception: pass
 def _keychain_forget(paths):
     ""
@@ -414,6 +415,10 @@ def _acct_remove_in(label, moveto="", newdef="", go=False):
         wf = _cells_wf(cells)
         if wf:
             return {"ok": False, "cells": wf, "error": "워크플로가 도는 셀이 있어요(%s) · 지금 옮기면 그 작업이 끊겨요 · 끝나면 다시 눌러 주세요" % ", ".join(wf[:4])}
+        dr = _drafts_of([x["wid"] for x in cells])
+        if dr:
+            _db = _draft_block([(x["wid"], x["name"], dr[x["wid"]]) for x in cells if x["wid"] in dr])
+            return {"ok": False, "cells": [q["name"] for q in _db["drafts"]], "error": _db["err"]}
     moved = []; nd_done = None
     def _fail(msg):   # 바꾼 뒤 실패하면 무엇이 이미 바뀌었는지 같이 말한다(옛 판은 오류 한 줄만 보여 줘 어중간한 상태를 몰랐다)
         extra = (["이미 옮긴 셀: " + ", ".join(moved)] if moved else []) + (["기본 계정은 %s 로 바뀌었어요" % nd_done] if nd_done else [])
@@ -483,7 +488,7 @@ def _acct_remove_in(label, moveto="", newdef="", go=False):
                     if len(pp) >= 2 and pp[1] == label: unpinned.append(pp[0])
                     elif l.strip(): keep.append(l)
                 if unpinned:
-                    tmp = mapf + ".tmp"; open(tmp, "w", encoding="utf-8").write("\n".join(keep) + ("\n" if keep else "")); os.replace(tmp, mapf)
+                    _put_file(mapf, "\n".join(keep) + ("\n" if keep else ""))
         except Exception: pass
         try:   # 보관 셀의 prof 참조도 해제(복원 시 active로 폴백되게)
             with _arch_lock:
@@ -749,7 +754,7 @@ def _seed_profile_config(label):
         prof["hasCompletedOnboarding"] = True
         prof["hasUsedBackslashReturn"] = True
         prof["autoUpdates"] = True
-        json.dump(prof, open(pj, "w"))
+        _put_file(pj, json.dumps(prof))
     except Exception: pass
     try:   # settings.json — 기본 hooks(danger-guard·notify) + 테마 + bypass 프롬프트 스킵
         base = {}
@@ -765,7 +770,7 @@ def _seed_profile_config(label):
             for _k in ("idleCompaction", "autoCompactEnabled"):
                 if isinstance(_old, dict) and isinstance(_old.get(_k), bool): base[_k] = _old[_k]
         except Exception: pass
-        json.dump(base, open(os.path.join(d, "settings.json"), "w"), indent=2)
+        _put_file(os.path.join(d, "settings.json"), json.dumps(base, indent=2))
     except Exception: pass
 _PLUG_LOG = os.path.join(HOME, ".kkc-code", "cc-profiles", ".plugin-seed.log")
 def _common_plugins(label):
@@ -930,8 +935,7 @@ def _wf_risk_note(name, win, sid, wf, why):
     p = os.path.join(_WF_RISKDIR, ".wf-risk-%s.json" % fn)
     try:
         os.makedirs(_WF_RISKDIR, exist_ok=True)
-        tmp = p + ".tmp"
-        open(tmp, "w", encoding="utf-8").write(json.dumps({
+        ok = _put_file(p, json.dumps({
             "ts": int(time.time()), "when": time.strftime("%F %T"),
             "cell": name, "win": win, "sid": sid, "why": why,
             "workflow": wf,
@@ -940,10 +944,9 @@ def _wf_risk_note(name, win, sid, wf, why):
             "note": "이 런은 셀을 다시 띄우면서 멈췄다. 같은 세션으로 다시 뜬 셀에서 resume 대로 부르면 끝난 에이전트는 건너뛰고 이어 달린다"
                     "(시작만 한 에이전트는 처음부터 돈다). 그 에이전트들이 하던 조사는 harvest 명령으로 건진다(강행했으면 자동 수확도 예약돼 있다).",
         }, ensure_ascii=False, indent=1))
-        os.replace(tmp, p)
     except Exception:
         return ""
-    return p
+    return p if ok else ""
 def _wf_autoharvest(rid, why):
     """죽은 런을 **자동으로** 건진다. 배경 스레드라 respawn 을 지연시키지 않는다.
 
@@ -1005,7 +1008,7 @@ def _respawn_safety(win, name, sid, force=False, why="respawn", pstart=None):
         return True, {"wfResume": {"runId": wf["runId"], "script": wf["script"], "agents": wf["agents"], "done": wf["done"], "limit": lim}}
     except Exception:
         return True, None
-def _cell_pin(win, prof, force=False, wid="", expect=""):
+def _cell_pin(win, prof, force=False, wid="", expect="", draft=False):
     tgt = wid if re.fullmatch(r"@\d+", wid or "") else ("claude:" + win)
     try:
         r = subprocess.run([TMUX, "-L", SOCK, "display", "-t", tgt, "-p", "#{window_name}\t#{pane_pid}\t#{pane_current_path}\t#{window_index}\t#{window_id}"], capture_output=True, text=True, timeout=4)
@@ -1024,6 +1027,9 @@ def _cell_pin(win, prof, force=False, wid="", expect=""):
     _cs = _prof_cap_state(prof if (prof and prof != "default") else _active_prof())
     if _cs and _cs.get("over") and _cs.get("block", True): return 409, {"ok": 0, "err": "🧢 " + _cs["why"], "name": name}
     _capw = ("🧢 " + _cs["why"]) if (_cs and _cs.get("over")) else ""
+    if not draft:
+        _dt = _drafts_of([tgt]).get(tgt)
+        if _dt: return 409, dict(_draft_block([(gid, name, _dt)]), name=name, prof=prof or "default")
     # ★워크플로 관문은 **맵을 바꾸기 전에** 본다 — 막을 거면 아무것도 안 바꾼 상태로 돌려주는 게 맞다.
     #   (맵만 바꿔 두고 거부하면 "바꿨는데 안 바뀐" 어중간한 상태가 남는다)
     _sid0 = _cell_sid(win, name, ppid, cwd)
@@ -1062,9 +1068,7 @@ def _cell_pin_go(win, name, prof, cwd, tgt, wid, _sid0, mapf):
                 if l.strip() and l.split("\t")[0].strip() != name: lines.append(l.rstrip("\n"))
         except Exception: pass
         if prof and prof != "default": lines.append(name + "\t" + prof)
-        try:
-            tmp = mapf + ".tmp"; open(tmp, "w", encoding="utf-8").write("\n".join(lines) + ("\n" if lines else "")); os.replace(tmp, mapf)
-        except Exception: _saved = False
+        _saved = _put_file(mapf, "\n".join(lines) + ("\n" if lines else ""))
     if not _saved: return 500, {"err": "맵 저장 실패"}
     sid = _sid0                                   # 관문에서 이미 해결했다(두 번 재지 않는다)
     if not sid:
@@ -1091,8 +1095,7 @@ def _arch_load():
     except Exception: return []
 def _arch_save(lst):
     try:
-        tmp = _ARCH_FILE + ".tmp"; open(tmp, "w", encoding="utf-8").write(json.dumps(lst, ensure_ascii=False, indent=1)); os.replace(tmp, _ARCH_FILE)
-        return json.load(open(_ARCH_FILE)) == lst   # read-back 확인 — 저장 실패를 무시한 채 창을 죽이면 셀 증발
+        return _put_file(_ARCH_FILE, json.dumps(lst, ensure_ascii=False, indent=1)) and json.load(open(_ARCH_FILE)) == lst   # read-back 확인 — 저장 실패를 무시한 채 창을 죽이면 셀 증발
     except Exception: return False
 def _bulk_live():
     ""

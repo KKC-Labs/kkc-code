@@ -5,10 +5,45 @@ const path = require('path');
 const MARKER = 'SECRET_MASKED';
 const MAX_BYTES = 2 * 1024 * 1024;
 
-// 한 줄이 비밀값을 담고 있는가. ★새 패턴을 넣을 땐 test-secret-print-guard 로 오탐을 먼저 잴 것.
+const NAME_RE = /^\s*(?:(?:export|readonly|local|declare(?:\s+-\w+)*)\s+)?([A-Z][A-Z0-9_]*)(\s*)=(?!=)(\s*)(\S.*)$/;
+const WORD_RE = /^(?:[A-Z0-9]*(?:TOKENS?|SECRETS?|PASSWORD|PASSWD|APIKEY|ACCESSKEY|PRIVATEKEY)|PASSPHRASE|PASSCODE|CREDENTIALS?|(?!BY|COM|ENCOM|TRES|SUR)[A-Z0-9]*PASS)$/;
+const QTY_RE = /(?:^|_)(?:TOKENS|MAX|MIN|NUM|COUNT|LIMIT|PER|TTL|BUDGET|LEN|LENGTH|SIZE|BYTES|EXP|EXPIRES|EXPIRY|AGE|SECS?|SECONDS|MS|MINUTES|HOURS|DAYS|RETRY|RETRIES)(?:_|$)/;
+const META_RE = /_(?:F|FILE|FILES|PATH|DIR|NAME|ENV|RE|RES|REGEX|HEADER|PREFIX|TYPE)$/;
+// 비밀값일 수 없는 값의 꼴: 맞으면 그 뒤에 이어지는 것만 다시 본다
+const PLAIN_RES = [
+  /^(["'])\1/, /^(?:None|null|undefined|true|false)(?!\w)/i, /^["']?(?:<[^<>"']*>|\*{3,}|…+)["']?/,
+  /^["']?\$\(\([^)]*\)\)["']?/, /^["']?\$(?:\w+|\{\w+(?::?[-?]\}|\}))["']?/,
+  /^(["']?)(?:~|\.{1,2}|\$\w+|\$\{\w+\}|\/(?:Users|home|etc|var|tmp|private|opt|usr|Volumes|Library|run|srv|mnt|root|data|app))(?:\/[^\s"';,&|/]*)+\1/,
+];
+// 글자와 수가 섞인 낱말 하나(열쇠 · 비밀번호 꼴). 코드 속 따옴표 문자열과, 따옴표 없는 값 자체에 쓴다
+function keyish(s, min) { return s.length >= min && /[A-Za-z]/.test(s) && /\d/.test(s) && !/[\s가-힣]/.test(s) && !/^[A-Z][A-Z0-9_]*$/.test(s); }
+// 정규식 글은 열쇠가 아니다
+function hasLiteral(v) { return (v.match(/(["'`])(?:(?!\1).)+\1/g) || []).some((q) => keyish(q.slice(1, -1), 8) && !/[[\](){}|\\^]/.test(q)); }
+function namedSecret(text, depth) {
+  const m = (depth || 0) < 8 && NAME_RE.exec(text);
+  if (!m) return false;
+  const name = m[1], spaced = !!(m[2] && m[3]), v = m[4];
+  const ws = name.split('_').map((w) => w.replace(/\d+$/, ''));
+  const at = ws.findIndex((w, i) => WORD_RE.test(w) || (/^KEYS?$/.test(w) && /^(?:API|ACCESS|PRIVATE)$/.test(ws[i - 1] || '')));
+  if (at < 0) return false;
+  const bare = v.replace(/^(["'])(.*?)\1.*$/, '$2').replace(/[\s;].*$/, '');
+  if (META_RE.test(name)) return keyish(bare, 20) && !/[\/.(]/.test(bare);
+  // 뒤에 이어지는 것(`A=1; B_TOKEN=…` · `None or "…"`)은 따로 본다
+  const more = (rest) => hasLiteral(rest) || namedSecret(rest.replace(/^[\s;,&|)}\]]+/, ''), (depth || 0) + 1);
+  const num = /^(["']?)([-+]?\d[\d_.]*)\1((?:\s*[-+*/%]\s*\d[\d_.]*)*)(?=$|[\s;,)&|}\]])/.exec(v);
+  if (num && (num[3] || num[2].replace(/\D/g, '').length <= 3 || QTY_RE.test(name))) return more(v.slice(num[0].length));
+  for (const re of PLAIN_RES) { const p = re.exec(v); if (p && /^(?:$|[\s;,)&|}\]])/.test(v.slice(p[0].length))) return more(v.slice(p[0].length)); }
+  if (/^["']?(?:\$\(|`)/.test(v) || /^[\[{(]\s*(?:#.*|\/\/.*)?$/.test(v)) return hasLiteral(v);
+  // 코드에서만 나오는 꼴: 함수 호출 · 색인 · 환경값 읽기 · 정규식 · 한글 글
+  if (/^(?:process\.env|import\.meta\.env|os\.environ)\b/.test(v) || (spaced && /^(?:(?:await|new|not)\s+)?[A-Za-z_$][\w.$]*\s*[(\[]/.test(v)) ||
+      (spaced && /^[A-Za-z_$]+(?:\.[A-Za-z_$]+)+\s*(?:$|[;,#)|&?])/.test(v)) || /^\/(?=.*[\[(|\\^*?]).*\/[a-z]*\s*(?:[;,)].*)?$/.test(v) || /^r["']/.test(v) || /^["'`][^"'`]*[가-힣]/.test(v)) return hasLiteral(v);
+  // 이름이 그 낱말로 시작하는 것(옛 식이 놓치던 자리)은 새로 막는 것이라 좁게: 셸 꼴은 여섯 글자부터, 코드 꼴은 열쇠처럼 보일 때만
+  if (at === 0) return spaced ? hasLiteral(v) || keyish(bare, 16) : bare.length >= 6;
+  return true;
+}
+
+// 한 줄이 비밀값을 담고 있는가(이름=값 꼴은 위 namedSecret). ★새 패턴을 넣을 땐 tests/secret-print-guard.test.py 로 오탐을 먼저 잴 것.
 const SECRET_RES = [
-  // .env·셸 스타일: KEY=값 (키 이름에 TOKEN/SECRET/PASS/KEY…, 값이 비어 있지 않음)
-  /^\s*(export\s+)?[A-Z][A-Z0-9_]*(TOKEN|SECRET|PASS|PASSWD|PASSWORD|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL)[A-Z0-9_]*\s*=\s*\S/,
   // 코드 속 상수: const CIRC2_TOKEN = "<20자 이상 토큰 문자>"
   /\b(const|let|var)\s+[A-Z0-9_]*(TOKEN|SECRET|PASS|PASSWORD|API_?KEY)[A-Z0-9_]*\s*=\s*["'][A-Za-z0-9+/=_-]{20,}["']/,
   // yaml·json: token: <16자 이상>  (값에 . ( 공백이 없어야 — 코드의 getToken() 같은 오탐 방지)
@@ -22,7 +57,7 @@ const SECRET_RES = [
   /\b(sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/,
   /\b\d{8,10}:[A-Za-z0-9_-]{35}\b/,
 ];
-function isSecret(text) { return SECRET_RES.some((re) => re.test(text)); }
+function isSecret(text) { return namedSecret(text) || SECRET_RES.some((re) => re.test(text)); }
 
 const cache = new Map();
 function fileLines(fp) {
@@ -122,6 +157,21 @@ function grepPrinted(args, fileInfo) {   // grep 이 이 파일에서 찍을 텍
   return out;
 }
 
+// awk 가 이 파일에서 찍을 비밀값 줄 번호: 줄 범위(NR) · 찾는 말(/…/) · 앞 칸만(-F= '{print $1}') 세 꼴만 읽고, 나머지는 null(=통째로 본다)
+function awkSecret(args, info) {
+  let scr = null, fs1 = '';
+  for (let i = 0; i < args.length && scr === null; i++) {
+    if (args[i] === '-F') fs1 = args[++i] || ''; else if (/^-F/.test(args[i])) fs1 = args[i].slice(2); else if (args[i] === '-v') i++; else if (args[i][0] !== '-') scr = args[i].trim();
+  }
+  if (scr === null) return null;
+  if (/^[=:]$/.test(fs1) && /^\{\s*print\s+\$1\s*;?\s*\}$/.test(scr)) return [];
+  const m = /^(?:NR\s*==\s*(\d+)(?:\s*,\s*NR\s*==\s*(\d+))?|NR\s*(>=?)\s*(\d+)\s*&&\s*NR\s*(<=?)\s*(\d+)|\/((?:[^\/\\]|\\.)+)\/)\s*(?:\{[^{}]*\})?$/.exec(scr);
+  if (!m) return null;
+  if (m[7] !== undefined) { let re; try { re = new RegExp(m[7]); } catch (e) { return null; } return info.secret.filter((n) => re.test(info.lines[n - 1])); }
+  const a = m[1] ? +m[1] : +m[4] + (m[3] === '>' ? 1 : 0), b = m[1] ? +(m[2] || m[1]) : +m[6] - (m[5] === '<' ? 1 : 0);
+  return info.secret.filter((n) => n >= a && n <= b);
+}
+
 function rangeFor(verb, args, total) {   // head/tail/sed -n 이 찍을 줄 범위 [a,b] — 모르면 null(=통째)
   if (verb === 'head' || verb === 'tail') {
     let n = 10;
@@ -157,8 +207,8 @@ function checkBash(cmd, cwd) {
   // heredoc 본문은 명령이 아니라 데이터다(파일에 쓰는 내용) — 걷어낸다
   const c = cmd.replace(/<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?\n\s*\1\b/g, ' ');
   let dir = cwd;
-  for (const stmt of c.split(/&&|\|\||;|\n/)) {
-    const parts = stmt.split(/\|(?!\|)/);
+  for (const stmt of splitTop(c, ['&&', '||', ';', '\n'])) {
+    const parts = splitTop(stmt, ['|']);
     const sinkWords = words(parts[parts.length - 1].trim());
     const sinkVerb = sinkWords.length ? path.basename(sinkWords[0]) : '';
     const sinkCounts = parts.length > 1 && (COUNT_SINK.has(sinkVerb) || (GREP.has(sinkVerb) && sinkWords.some((w) => /^-[A-Za-z]*[cqlL]/.test(w))));
@@ -197,8 +247,9 @@ function checkBash(cmd, cwd) {
           if (printed && printed.some((t) => isSecret(t))) return msg(fp, info.secret);
           continue;
         }
+        const aw = verb === 'awk' || verb === 'gawk' ? awkSecret(args, info) : null;
         const r = rangeFor(verb, args, info.lines.length);
-        const hit = r ? info.secret.filter((n) => n >= r[0] && n <= r[1]) : info.secret;
+        const hit = aw ? aw : r ? info.secret.filter((n) => n >= r[0] && n <= r[1]) : info.secret;
         if (hit.length) return msg(fp, hit);
       }
     }
@@ -346,7 +397,7 @@ function checkRead(ti, cwd) {
 module.exports = function secretPrintGuard(tool, ti, cwd) {
   try {
     if (tool === 'Read') return checkRead(ti || {}, cwd);
-    if (tool === 'Bash') { const c = String((ti && ti.command) || ''); return checkBash(c, cwd) || checkRemote(c); }
+    if (tool === 'Bash' || tool === 'Monitor') { const c = String((ti && ti.command) || ''); return checkBash(c, cwd) || checkRemote(c); }
   } catch (e) { module.exports.lastError = e; }
   return null;
 };

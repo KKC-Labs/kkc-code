@@ -13,14 +13,25 @@
   python3 wf-harvest.py --harvest --latest     # 가장 최근 런
 결과는 ~/.claude/workflow-harvest/<runId>/ 에 남는다(세션과 무관한 곳이라 다음 세션도 읽는다).
 """
-import glob, json, os, re, sys, time
+import glob, importlib.util, json, os, re, sys, time
 
 HOME = os.path.expanduser("~")
 # 전 프로필을 훑되 runId로 중복을 접는다 — projects가 공용이라 같은 런이 프로필 수만큼 보인다.
 PAT = os.path.join(HOME, ".kkc-code", "cc-profiles", "*", "projects", "*", "*",
                    "subagents", "workflows", "wf_*")
 OUT = os.path.join(HOME, ".claude", "workflow-harvest")
-LIMIT_RE = re.compile(r"hit your (session|weekly|usage) limit|usage limit reached|rate.?limit", re.I)
+LIMIT_RE = re.compile(r"hit your [\w -]{1,24}limit|usage limit reached|rate.?limit", re.I)
+
+
+def _health():
+    """옆의 wf-health.py: 「몇 자리 중 몇 자리가 끝났나」는 그쪽 셈 하나만 쓴다."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wf-health.py")
+    spec = importlib.util.spec_from_file_location("wf_health", p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+
+
+HEALTH = _health()
 
 
 def runs():
@@ -70,7 +81,8 @@ def agent_texts(path):
                     if not isinstance(x, dict): continue
                     if x.get("type") == "text" and x.get("text", "").strip():
                         says.append(("말", x["text"]))
-                        if LIMIT_RE.search(x["text"]): killed = True
+                        # 한도 안내는 Claude Code 가 넣는 합성 줄이고 늘 마지막 말이다. rate limit 을 이야기한 보통 글은 멈춘 것이 아니다
+                        killed = m.get("model") == "<synthetic>" and bool(LIMIT_RE.search(x["text"]))
                     elif x.get("type") == "thinking" and (x.get("thinking") or "").strip():
                         says.append(("생각", x["thinking"]))
                     elif x.get("type") == "tool_use":
@@ -88,36 +100,31 @@ def agent_texts(path):
 
 
 def stat(d):
-    ag = sorted(glob.glob(os.path.join(d, "agent-*.jsonl")))
-    res = 0
-    j = os.path.join(d, "journal.jsonl")
-    if os.path.isfile(j):
-        for ln in open(j, encoding="utf-8"):
-            try:
-                if json.loads(ln).get("type") == "result": res += 1
-            except Exception: pass
-    return ag, res
+    """(에이전트 파일들, wf-health 의 자리 셈)"""
+    return sorted(glob.glob(os.path.join(d, "agent-*.jsonl"))), HEALTH.slots(d)
 
 
 def do_list(days):
     now = time.time()
     rows = []
     for rid, d in runs().items():
-        ag, res = stat(d)
+        ag, s = stat(d)
         if not ag: continue
+        n, res = s["n"], s["done"]
         mt = max([os.path.getmtime(f) for f in ag] or [os.path.getmtime(d)])
         if days and (now - mt) > days * 86400: continue
-        killed = any(agent_texts(f)["killed"] for f in ag[:3])   # 앞 3명만 표본 — 리미트는 전원 동시에 맞는다
+        # 못 끝낸 자리의 앞 3명만 표본: 리미트는 전원 동시에 맞는다(파일 이름순 앞 3명은 이미 끝낸 에이전트일 수 있었다)
+        killed = any(agent_texts(os.path.join(d, "agent-%s.jsonl" % a))["killed"] for a in s["dead"][:3])
         body = sum(os.path.getsize(f) for f in ag)
-        rows.append((mt, rid, len(ag), res, killed, body, d))
+        rows.append((mt, rid, n, res, killed, body, d))
     rows.sort(reverse=True)
     if not rows:
         print("최근 %d일 안에 워크플로 런이 없다." % days); return 0
-    print("── 최근 워크플로 런 (%d건) · 결과<스폰 이면 회수 대상" % len(rows))
+    print("── 최근 워크플로 런 (%d건) · 결과<자리 이면 회수 대상" % len(rows))
     for mt, rid, n, res, killed, body, d in rows:
         pct = (res * 100 // n) if n else 0
         flag = "🔴리미트사망" if killed and res < n else ("⚠️미완" if res < n else "✅")
-        print("  %s  %-22s 스폰%-3d 결과%-3d %3d%%  %-10s 본문 %5.1fMB"
+        print("  %s  %-22s 자리%-3d 결과%-3d %3d%%  %-10s 본문 %5.1fMB"
               % (time.strftime("%m-%d %H:%M", time.localtime(mt)), rid, n, res, pct, flag, body / 1e6))
         proj = d.split("/projects/")[1].split("/")[0] if "/projects/" in d else "?"
         print("      %s" % proj)
@@ -141,12 +148,13 @@ def do_harvest(rid):
         else:
             print("못 찾음: %s  (후보 %d개)" % (rid, len(hits))); return 1
 
-    ag, res = stat(d)
+    ag, s = stat(d)
+    n, res = s["n"], s["done"]
     dst = os.path.join(OUT, rid)
     os.makedirs(os.path.join(dst, "agents"), exist_ok=True)
     idx = ["# 워크플로 회수 — %s" % rid, "",
            "원본: `%s`" % d.replace(HOME, "~"),
-           "스폰 %d명 · journal 결과 %d건 (%d%%)" % (len(ag), res, (res * 100 // len(ag)) if ag else 0),
+           "자리 %d개 · 끝난 자리 %d개 (%d%%) · 에이전트 %d명" % (n, res, (res * 100 // n) if n else 0, len(ag)),
            "회수 시각: (이 파일 mtime)", "",
            "> ★이건 **끝난 결과가 아니라 중단 시점까지의 작업**이다. 최종 종합은 없을 수 있다.",
            "> 남은 일만 새로 돌리면 되고, 여기 있는 것을 다시 조사하지 말 것.", ""]

@@ -7,7 +7,7 @@ if (!process.env.WEBTERM_NOTIFY) process.exit(0);   // 공개판: KKC CODE 셀�
 
 let d = {};
 try { d = JSON.parse(fs.readFileSync(0, 'utf8')); } catch (e) { process.exit(0); }
-if ((d.tool_name || '') !== 'Bash') process.exit(0);
+if (!['Bash', 'Monitor'].includes(d.tool_name || '')) process.exit(0);
 const cmd = (d.tool_input && d.tool_input.command) || '';
 if (!cmd) process.exit(0);
 

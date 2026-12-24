@@ -245,6 +245,9 @@ if [ -n "$WS" ]; then
   fi
   n=$(wc -l < "$WS" | tr -d ' '); b=$(wc -c < "$WS" | tr -d ' ')
   echo "--- WORK_STATUS ($WS · ${n}줄 ${b}B · 수정 $(stat -f '%Sm' -t '%m-%d %H:%M' "$WS")) ---"
+  if [ "${b:-0}" -gt 20480 ]; then
+    echo "🧹 상태 파일이 $((b / 1024))KB 다(상한 20KB) — 이번에 끝난 줄을 이력 파일로 옮길 것(지우지 말고 옮김 · \`kkc-checkpoint\` 스킬). 넘친 부분은 압축 뒤 아무도 안 읽는다."
+  fi
   _CUR="$HOME/.kkc-code/ws-curate.py"
   if grep -q 'BRIEF:START' "$WS" 2>/dev/null; then
     _bc=""

@@ -6,7 +6,9 @@
 #      반드시 CLAUDE_CONFIG_DIR 프로필(계정별 login)로만 됨. env토큰 방식은 폐기.
 #   대화는 --resume <id>로 유지(실패 시 --continue → 신규 폴백).
 clear
-CB="$HOME/.local/bin/claude"; [ -x "$CB" ] || CB="$(command -v claude)"
+CB="${WT_CLAUDE:-}"
+if [ -x "$CB" ]; then case ":$PATH:" in *":${CB:h}:"*) ;; *) export PATH="$PATH:${CB:h}" ;; esac
+else CB="$HOME/.local/bin/claude"; [ -x "$CB" ] || CB="$(command -v claude)"; fi
 # 구 env토큰 방식 잔재 제거(인터랙티브 무시 + auth status 오염 방지)
 unset CLAUDE_CODE_OAUTH_TOKEN
 _profdir="$HOME/.kkc-code/cc-profiles"

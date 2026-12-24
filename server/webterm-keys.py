@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sys as _sys_b
 _sys_b.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from wt_base import (PORT, STATIC, TMUX, SOCK, SESS, AGENT, MACHINE, FONTFILE, CLAUDE, GIT, UID, HOME,
-                     JOBS, LAYOUT_F, AGENT_STATE_F, _PROJDIR, _ANSI, OPLOG, ALLOWED_ORIGINS, COOKIE_NAME, _cookie_from)
+                     JOBS, LAYOUT_F, AGENT_STATE_F, _PROJDIR, _ANSI, OPLOG, ALLOWED_ORIGINS, COOKIE_NAME, _cookie_from, _put_file)
 from wt_sid import (_sids_in_use, _tail_text, _win_sid_from_cmd, _resolve_win_sid, _best_win_sid, _sid_kind, _sid_headless, _pane_start_ts, _follow_continued, _agent_state_load, _sid_for_win)
 from wt_record import (_cell_record, _rec_wait, _newest_in_dir, _cell_says)
 from wt_tmux import (tmux)
@@ -13,10 +13,10 @@ from wt_cell import (_cell_claude_start, _cell_sid, _PROF_DIR, _relay_load, _tgt
 from wt_acct import (MAP_LOCK, _PROF_LINKS, _prof_console, _acct_add_cancel, _acct_add_code, _acct_add_start, _acct_cache, _acct_plan, _acct_remove, _acct_switch, _arch_load, _arch_lock, _arch_save, _archived_labels, _auth_status_for, _bulk_live, _cell_pin, _list_profiles, _prof_active_label, _prof_config_dir, _prof_dir, _prof_login_info, _prof_meta, _prof_meta_path, _profile_email, _profile_org, _profile_org_name, _removed_load, _respawn_safety)
 from wt_credit import _credit_drop, _credit_info, _credit_login_code, _credit_login_start, _credit_set
 from wt_usage import (_usage, _usage_all, _usage_relogin_mark, _sampler_kick)
-from wt_bulk import (_bulk_acct, _bulk_acct_ok, _bulk_boot_busy, _EFFORT_LV, _limit_buckets, _pick_do, _pick_nav, _pick_submit, _relay_get, _relay_held, _relay_list, _relay_return, _relay_tick, _relay_upd, _resv_armed, _resv_cancel, _resv_list, _resv_load, _RESV_LOCK, _resv_save, _resv_tick, _rl_pick_wait, _rl_when)
+from wt_bulk import (_bulk_acct, _bulk_acct_ok, _bulk_boot_busy, _bulk_drafts, _EFFORT_LV, _limit_buckets, _pick_do, _pick_nav, _pick_submit, _relay_get, _relay_held, _relay_list, _relay_return, _relay_tick, _relay_upd, _resv_armed, _resv_cancel, _resv_list, _resv_load, _RESV_LOCK, _resv_save, _resv_tick, _rl_pick_wait, _rl_when)
 from wt_media import (_file_diag, _file_serve, _fileroot, _fix_fname, _loc_blocked, _loc_blocked_real, _subpath, _tcc_guarded, _tmux_proxy, froot_add, froot_del, froots_list, tcc_ask, tcc_fda_open, tcc_status)
-from wt_say import (_copy_mode_off, _ib_json, _ib_suggest, _input_box, _input_mode, _rl_modal, _say_long, _say_to, _TRUST_BLOCK, _trust_exit_armed, _unqueue, _WIN_MOVED, _win_name_ok)
-from wt_models import (_cell_models, _CM_CACHE)
+from wt_say import (_copy_mode_off, _draft_block, _drafts_of, _ib_json, _ib_suggest, _input_box, _input_mode, _rl_modal, _say_long, _say_to, _TRUST_BLOCK, _trust_exit_armed, _unqueue, _WIN_MOVED, _win_name_ok)
+from wt_models import (_cell_models, _cm_forget, _CM_CACHE)
 from wt_browser import (_eb_act, _eb_cell_space, _eb_shot, _eb_take)
 from wt_imgfetch import (_img_fetch)
 from wt_ai import (_LA, _ai_flow, _ai_list, _ai_post, _la_load, _la_post, _la_tick)
@@ -670,7 +670,7 @@ def _reveal(h, win, loc, sub):
 #   용도는 주로 **업데이트 적용**이다 — claude CLI 는 새 버전을 깔아둬도 실행 중 프로세스는
 #   옛 버전을 계속 물고 있고, 스킬·훅도 세션 시작 때만 로드된다.
 #   ★대화는 유지된다(--resume). 대화를 비우려면 이게 아니라 셀에서 /clear 를 쓴다.
-def _cell_restart(win, wid="", expect="", force=False):
+def _cell_restart(win, wid="", expect="", force=False, draft=False):
     ""
     tgt = wid if re.fullmatch(r"@\d+", wid or "") else ("claude:" + win)
     try:
@@ -695,6 +695,9 @@ def _cell_restart(win, wid="", expect="", force=False):
         _hn, _hok, _hid, _hwhy = _h[0] if _h else (name, False, gid, "창이 사라짐")
         if not _hok: return 500, {"ok": 0, "err": "빈 창을 못 되살렸어요: " + _hwhy[:120], "name": name}
         return 200, {"ok": 1, "name": name, "win": gidx, "id": _hid or gid, "healed": 1}
+    if not draft:
+        _dt = _drafts_of([gid]).get(gid)
+        if _dt: return 409, dict(_draft_block([(gid, name, _dt)]), name=name)
     sid = _cell_sid(gidx or win, name, ppid, cwd)
     try:
         _r2 = subprocess.run([TMUX, "-L", SOCK, "display", "-t", tgt, "-p",
@@ -761,8 +764,7 @@ def _changelog(max_age=1800):
             txt = urllib.request.urlopen(_CL_URL, timeout=12).read().decode("utf-8", "replace")
             if "## " in txt:
                 os.makedirs(os.path.dirname(_CL_CACHE), exist_ok=True)
-                tmp = _CL_CACHE + ".tmp"
-                open(tmp, "w", encoding="utf-8").write(txt); os.replace(tmp, _CL_CACHE)
+                _put_file(_CL_CACHE, txt)
                 return txt, "fresh"
         except Exception: pass
         try: return open(_CL_CACHE, encoding="utf-8").read(), "stale"
@@ -881,7 +883,7 @@ def _ui_probe_tick():
         retry = True
     n = (int(mk.get("n", 0)) + 1) if (retry and mk.get("v") == cur) else 0
     os.makedirs(os.path.dirname(_UIP_MARK), exist_ok=True)
-    tmp = _UIP_MARK + ".tmp"; open(tmp, "w", encoding="utf-8").write(json.dumps({"at": int(now), "v": cur, "n": n})); os.replace(tmp, _UIP_MARK)
+    if not _put_file(_UIP_MARK, json.dumps({"at": int(now), "v": cur, "n": n})): return   # 못 적으면 띄우지 않는다(쉬는 시간이 안 남아 바퀴마다 또 띄우지 않게)
     import sys as _s
     subprocess.Popen([_s.executable, _UIP_BIN] + (["--force"] if retry else []),
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
@@ -953,6 +955,7 @@ def _cell_archive(win, wid="", expect=""):
     except Exception:
         _unsave(); return 500, {"ok": 0, "err": "창 종료 실패 — 보관 취소", "name": aname}
     _layout_force_save()   # G4: 의도적 보관 → 레이아웃 축소를 즉시 확정(G3 지연 우회)
+    _win_nums_sync(now=True)
     return 200, {"ok": 1, "name": aname, "sid": sid}
 _RESTORE_BUSY = set(); _RESTORE_LOCK = threading.Lock()
 def _cell_restore(name):
@@ -989,7 +992,7 @@ def _cell_restore_in(name):
                 lines = [l.rstrip("\n") for l in open(mapf, encoding="utf-8")] if os.path.exists(mapf) else []
                 if not any(l.split("\t")[0] == name for l in lines if l.strip()):   # 현재 맵에 핀이 있으면 맵 우선 — 보관 시점 prof로 무조건 롤백하면 그 사이 바꾼 핀이 소리 없이 되돌아감(감사 적발)
                     lines.append(name + "\t" + prof)
-                    tmp = mapf + ".tmp"; open(tmp, "w", encoding="utf-8").write("\n".join(lines) + "\n"); os.replace(tmp, mapf)
+                    _put_file(mapf, "\n".join(lines) + "\n")
         except Exception: pass
     rc = os.path.join(HOME, ".kkc-code", "resume-cell.sh")
     if not os.path.isfile(rc): return 500, {"err": "복원 실행기(resume-cell.sh)가 없어요 — 보관은 그대로 뒀어요"}
@@ -1223,7 +1226,7 @@ PASTE_DIR   = os.environ.get("WT_PASTE_DIR") or os.path.join(HOME, "webterm-past
 MAX_UPLOAD  = int(os.environ.get("WT_MAX_UPLOAD", str(2 * 1024 * 1024 * 1024)))
 #   받는 대로 디스크에 흘려 쓴다(_paste_stream · 메모리에 안 모은다). 허브(index.html UP_MAX)와 같은 값 · 클라우드플레어 길은 그쪽 상한(100MB)이 먼저 막는다.
 PASTE_CAP   = int(os.environ.get("WT_PASTE_CAP", str(20 * 1024 * 1024 * 1024)))   # 첨부 폴더 합계 상한 — 넘으면 오래된 것부터 지운다(_cleanup_pastes)
-KEEP_PASTES = int(os.environ.get("WT_KEEP_PASTES", "50"))
+KEEP_PASTES = int(os.environ.get("WT_KEEP_PASTES", "1000"))
 PASTE_RESERVE = int(os.environ.get("WT_PASTE_RESERVE", str(5 * 1024 * 1024 * 1024)))
 _PASTE_INFLIGHT = {"n": 0}; _PASTE_INFLIGHT_LOCK = threading.Lock()
 def _paste_hold(n):
@@ -1258,6 +1261,12 @@ def _ensure_paste_dir():
     os.makedirs(PASTE_DIR, mode=0o700, exist_ok=True)
     try: os.chmod(PASTE_DIR, 0o700)              # makedirs mode is umask-masked; force 0700
     except Exception: pass
+def _paste_base(qn):
+    ""
+    import unicodedata
+    b = unicodedata.normalize("NFC", os.path.basename(qn)); s, x = os.path.splitext(b)
+    if len(x) > 16: s, x = b, ""                 # 확장자가 아니라 이름 속 마침표다
+    return s[:80 - len(x)] + x
 def _paste_name(safe, ext=""):
     """붙여넣기/드롭 파일 이름. `paste-` 접두사는 **유지해야 한다** — _cleanup_pastes 가 그걸로 대상을 고른다.
        safe: 이미 깎아 둔 원본 이름(없으면 빈 문자열) · ext: 이름이 없을 때 쓸 확장자."""
@@ -1601,6 +1610,13 @@ def _save_layout():
                 if not _w.get("sid"):
                     _kk = str(_w["i"])+"\t"+str(_w.get("n",""))
                     if _kk in _pm: _w["sid"] = _pm[_kk]
+            _on = [str(_p.get("n", "")) for _p in (_prev if isinstance(_prev, list) else []) if isinstance(_p, dict)]; _nn = [str(_w.get("n", "")) for _w in wins]
+            for _p in (_prev if isinstance(_prev, list) else []):
+                if not (isinstance(_p, dict) and _p.get("sid") and not _sid_headless(_p["sid"])): continue
+                _pn1 = str(_p.get("n", ""))
+                if not _pn1 or _on.count(_pn1) != 1 or _nn.count(_pn1) != 1: continue
+                _w1 = wins[_nn.index(_pn1)]
+                if not _w1.get("sid") and str(_w1.get("cwd", "")) == str(_p.get("cwd", "")): _w1["sid"] = _p["sid"]
             _pi = {str(_p.get("i")): _p for _p in (_prev if isinstance(_prev, list) else []) if isinstance(_p, dict)}
             _ni = {str(_w.get("i")): _w for _w in wins}
             if _pi and set(_pi) == set(_ni):
@@ -1655,9 +1671,9 @@ def _save_layout():
             if _why == "" and _lay_lastlog.get("why"):     # 보류가 풀린 순간도 남긴다(관측용)
                 _layout_glog("정상저장 재개 %d창" % len(wins)); _lay_lastlog["why"] = ""
             try:
-                if os.path.exists(LAYOUT_F): shutil.copy2(LAYOUT_F, LAYOUT_PREV)   # L1: 직전본 1세대 보존
+                if os.path.exists(LAYOUT_F): _put_file(LAYOUT_PREV, open(LAYOUT_F).read())   # L1: 직전본 1세대 보존
             except Exception: pass
-            tmp = LAYOUT_F + ".tmp"; open(tmp, "w").write(_new); os.replace(tmp, LAYOUT_F)
+            if not _put_file(LAYOUT_F, _new): _layout_glog("저장 실패(디스크?) · 옛 목록 그대로 둠")
     except Exception:
         pass
 
@@ -1791,12 +1807,13 @@ def _codex_resume_tick():
     except Exception: return
     for fn in files:
         fp = os.path.join(_CDX_PEND, fn)
-        try: rec = json.load(open(fp, encoding="utf-8"))
+        try:
+            rec = json.load(open(fp, encoding="utf-8"))
+            if not rec.get("auto") or not rec.get("sid"): continue          # 주간 한도·꺼짐은 손대지 않는다
+            if time.time() < float(rec.get("resume_at") or 0): continue     # 아직 리셋 전
+            if float(rec.get("launched_at") or 0) > time.time() - 3600: continue  # 이미 돌고 있다(최대 45분 작업)
+            n = int(rec.get("tries") or 0) + 1
         except Exception: continue
-        if not rec.get("auto") or not rec.get("sid"): continue          # 주간 한도·꺼짐은 손대지 않는다
-        if time.time() < float(rec.get("resume_at", 0)): continue       # 아직 리셋 전
-        if float(rec.get("launched_at", 0)) > time.time() - 3600: continue  # 이미 돌고 있다(최대 45분 작업)
-        n = int(rec.get("tries", 0)) + 1
         if n > 3:
             try: os.replace(fp, fp + ".gaveup")
             except Exception: pass
@@ -1804,8 +1821,7 @@ def _codex_resume_tick():
             except Exception: pass
             continue
         rec["tries"] = n; rec["launched_at"] = time.time()
-        try: json.dump(rec, open(fp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-        except Exception: continue                                       # 먼저 적는다 — 죽어도 무한 재시도가 안 되게
+        if not _put_file(fp, json.dumps(rec, ensure_ascii=False, indent=1)): continue   # 먼저 적는다 — 죽어도 무한 재시도가 안 되게
         try:
             subprocess.Popen(["python3", os.path.expanduser("~/.kkc-code/detach-run.py"),
                               "python3", os.path.expanduser("~/.kkc-code/codex-resume.py"), fp],
@@ -1891,7 +1907,7 @@ def _fbsw_type(wi, wid, wname, tw, tail, tgt, msg):
         except Exception: pass
         return
     # ④ 전환이 확인된 뒤에만 이어가기 문구
-    K("-l", "--", msg)
+    K("-l", "--", msg[:-1] + "\\;" if msg.endswith(";") else msg)
     time.sleep(0.5)
     K("Enter")
     try: OPLOG.append({"t": int(time.time()), "m": "FB", "p": "창%s Fable한도 → /model %s 전환 후 '%s'" % (wi, tgt, msg[:24]), "c": 0})
@@ -1935,6 +1951,17 @@ def _reconcile_state():
                     changed = True                      # 사라진/모호한 창 — 유령 제거(훅이 살아있으면 곧 재기록)
             if changed:
                 d["win"] = new; _agent_state_save(d)
+_NUMS_LOCK = threading.Lock()   # 주기(_scheduler)와 요청 스레드가 같은 임시 파일을 함께 쓰지 않게
+def _win_nums_sync(now=False):
+    ""
+    with _NUMS_LOCK:
+        try: _reconcile_state()   # renumber-windows on: 창 하나 닫힐 때마다 index가 밀림 — index 키 저장소(훅상태)를 이름 기준으로 재매핑/청소(유령·오상속)
+        except Exception: pass
+        try: _save_layout()       # ★반드시 reconcile 뒤에 — 순서가 반대면 밀린 index의 남의 sid가 layout에 1틱 도장됨(감사 적발)
+        except Exception: pass
+    if now:
+        try: _cm_forget()
+        except Exception: pass
 def _consistency_check():
     """생명주기 불변식 검사 → [{lv:'warn'|'bad', msg}] (상태점검 시트 표시용). 빈 리스트=정상.
     reconcile(12s)·자가치유(부팅)가 즉시 고치는 항목이 여기 지속 표시되면 그 자체가 버그 신호."""
@@ -2289,9 +2316,7 @@ def _scheduler():
             try:
                 if _funnel_exposed(): _alert_push("⛔ KKC CODE 공개 노출 경보", "tailscale FUNNEL이 켜져 있습니다 — 즉시 serve로 되돌리세요(전 세계가 접근 가능).", kind="alarm")
             except Exception: pass
-        try: _reconcile_state()   # renumber-windows on: 창 하나 닫힐 때마다 index가 밀림 — index 키 저장소(훅상태)를 이름 기준으로 재매핑/청소(유령·오상속)
-        except Exception: pass
-        try: _save_layout()       # ★반드시 reconcile 뒤에 — 순서가 반대면 밀린 index의 남의 sid가 layout에 1틱 도장됨(감사 적발)
+        try: _win_nums_sync()     # 훅 상태 · 셀 구성을 지금 창 번호에 맞춘다(reconcile → save 순서는 그 안에)
         except Exception: pass
         try: _pane_watch()
         except Exception: pass
@@ -2376,8 +2401,8 @@ def _push_load():
 def _push_save(s):
     try:
         os.makedirs(os.path.dirname(PUSH_SUBS), mode=0o700, exist_ok=True)
-        tmp=PUSH_SUBS+".tmp"; json.dump(s, open(tmp,"w")); os.replace(tmp, PUSH_SUBS)
-    except Exception: pass
+        return _put_file(PUSH_SUBS, json.dumps(s))
+    except Exception: return False
 PUSH_DND_F   = os.path.join(PUSH_DIR, "dnd.json")          # 🌙 방해 금지 설정(조용한 시간엔 push-send 보류)
 def _dnd_load():
     try:
@@ -2388,7 +2413,7 @@ def _dnd_load():
 def _dnd_save(d):
     try:
         os.makedirs(os.path.dirname(PUSH_DND_F), exist_ok=True)
-        tmp=PUSH_DND_F+".tmp"; json.dump(d, open(tmp,"w")); os.replace(tmp, PUSH_DND_F); return True
+        return _put_file(PUSH_DND_F, json.dumps(d))
     except Exception: return False
 def _in_quiet_hours(d, hr):
     if not d.get("enabled"): return False
@@ -2407,7 +2432,7 @@ def _mute_load():
 def _mute_save(s):
     try:
         os.makedirs(os.path.dirname(PUSH_MUTE_F), exist_ok=True)
-        tmp=PUSH_MUTE_F+".tmp"; json.dump(sorted(s), open(tmp,"w")); os.replace(tmp, PUSH_MUTE_F); return True
+        return _put_file(PUSH_MUTE_F, json.dumps(sorted(s)))
     except Exception: return False
 
 
@@ -2422,8 +2447,7 @@ def _tok_eq(got, want):
     try: return bool(want) and hmac.compare_digest(str(got).encode("utf-8", "replace"), str(want).encode("utf-8", "replace"))
     except Exception: return False
 def _agent_state_save(d):
-    try:
-        tmp = AGENT_STATE_F + ".tmp"; json.dump(d, open(tmp, "w")); os.replace(tmp, AGENT_STATE_F)
+    try: _put_file(AGENT_STATE_F, json.dumps(d))
     except Exception: pass
 
 ACKS_F = os.path.join(os.path.dirname(AGENT_STATE_F), "webterm-acks.json")
@@ -2748,9 +2772,11 @@ _CF_ASN1 = bytes.fromhex("3031300d060960864801650304020105000420")   # SHA-256 D
 def _cf_b64u(s):
     if isinstance(s, str): s = s.encode()
     return base64.urlsafe_b64decode(s + b"=" * (-len(s) % 4))
-def _cf_jwks():
+def _cf_jwks(fresh=False):
+    ""
     with _CF_JWKS_LOCK:
-        if _CF_JWKS["keys"] and (time.time() - _CF_JWKS["ts"] < 3600): return _CF_JWKS["keys"]
+        if (fresh or _CF_JWKS["keys"]) and time.time() - (_CF_JWKS.get("try", 0.0) if fresh else _CF_JWKS["ts"]) < (60 if fresh else 3600): return _CF_JWKS["keys"] or []
+        _CF_JWKS["try"] = time.time()
         try:
             with _urlreq.urlopen("https://%s/cdn-cgi/access/certs" % CF_TEAM, timeout=5) as _r:
                 _CF_JWKS["keys"] = json.load(_r).get("keys", []); _CF_JWKS["ts"] = time.time()
@@ -3439,8 +3465,8 @@ class H(BaseHTTPRequestHandler):
                 b=self._read_json() or {}; sub=b.get("sub")
                 if not isinstance(sub,dict) or not sub.get("endpoint"): return self._reject_post(400)
                 subs=[x for x in _push_load() if x.get("sub",{}).get("endpoint")!=sub["endpoint"]]
-                if len(subs)<20: subs.append({"sub":sub,"ua":str(b.get("ua",""))[:200],"label":str(b.get("label",""))[:40],"ts":int(time.time())})
-                _push_save(subs); return self._done(200, b"ok")
+                subs=subs[-19:]+[{"sub":sub,"ua":str(b.get("ua",""))[:200],"label":str(b.get("label",""))[:40],"ts":int(time.time())}]
+                return self._done(200, b"ok") if _push_save(subs) else self._reject_post(500)
             if u.path == "/push-unsubscribe":
                 b=self._read_json() or {}; ep=b.get("endpoint")
                 if ep: _push_save([x for x in _push_load() if x.get("sub",{}).get("endpoint")!=ep])
@@ -3483,7 +3509,7 @@ class H(BaseHTTPRequestHandler):
                 try: e=int(b.get("end",7))%24
                 except Exception: e=7
                 d={"enabled":bool(b.get("enabled")),"start":s,"end":e,"urgentBypass":b.get("urgentBypass",True) is not False}
-                _dnd_save(d)
+                if not _dnd_save(d): return self._reject_post(500)
                 return self._done(200, json.dumps(d).encode())
             if u.path == "/push-mute":
                 if self.headers.get("Origin") not in ALLOWED_ORIGINS: return self._reject_post(403)
@@ -3494,7 +3520,7 @@ class H(BaseHTTPRequestHandler):
                     if tag not in s and len(s)>=200: return self._done(429, json.dumps(sorted(s)).encode())   # 무한 증식 방지(구독20·예약30처럼 캡)
                     s.add(tag)
                 else: s.discard(tag)
-                _mute_save(s)
+                if not _mute_save(s): return self._reject_post(500)
                 return self._done(200, json.dumps(sorted(s)).encode())
             if u.path == "/paste-file":
                 # 드롭/첨부한 일반 파일(텍스트·코드 등)을 맥에 저장 → 절대경로 반환(Claude가 Read로 읽게). 이미지는 /paste-image.
@@ -3507,7 +3533,7 @@ class H(BaseHTTPRequestHandler):
                     print("[paste-file] 413 크기거부 %d B (상한 %d)" % (n, MAX_UPLOAD), flush=True)
                     return self._reject_post(413)
                 qn = urllib.parse.parse_qs(u.query).get("name", ["file"])[0]
-                base = os.path.basename(qn)[:80]
+                base = _paste_base(qn)
                 safe = "".join(c if (c.isalnum() or c in "._-") else "_" for c in base).lstrip(".") or "file"
                 _ensure_paste_dir()
                 name = _paste_name(safe)
@@ -3582,7 +3608,7 @@ class H(BaseHTTPRequestHandler):
                 except Exception: pass
                 return self._reject_post(415)
             _qn = urllib.parse.parse_qs(u.query).get("name", [""])[0]
-            _b = os.path.basename(_qn)[:80]
+            _b = _paste_base(_qn)
             _safe = "".join(c if (c.isalnum() or c in "._-") else "_" for c in _b).lstrip(".")
             if _safe and not _safe.lower().endswith("." + ext): _safe += "." + ext
             #   이름이 없는 스크린샷만 시각을 남긴다 — 그때는 그게 유일한 단서다(있으면 파일 날짜로 족하다).
@@ -3708,7 +3734,7 @@ class H(BaseHTTPRequestHandler):
                 _id = (q.get("id") or [""])[0]; _nm = (q.get("name") or [""])[0]
                 _f = (q.get("force") or [""])[0] in ("1", "true", "yes")
                 if not (re.fullmatch(r"@\d+", _id or "") or _nm): return self._done(409, _WIN_MOVED)
-                _c, _b = _cell_restart(_w, _id, _nm, _f)
+                _c, _b = _cell_restart(_w, _id, _nm, _f, (q.get("draft") or [""])[0] == "1")
                 return self._done(_c, json.dumps(_b, ensure_ascii=False).encode())
             if u.path == "/froots":   # 📌 등록한 미리보기 폴더 — 허브가 경로를 누를 때 · 설정에서 본다
                 return self._done(200, json.dumps({"roots": froots_list(), "home": os.path.realpath(os.path.expanduser("~"))}, ensure_ascii=False).encode())
@@ -3753,7 +3779,7 @@ class H(BaseHTTPRequestHandler):
                 _pid = (q.get("id") or [""])[0]; _pnm = (q.get("name") or [""])[0][:60]
                 if not re.fullmatch(r"@\d+", _pid or ""): _pid = ""
                 if not (_pid or _pnm): return self._done(409, _WIN_MOVED)
-                _code, _res = _cell_pin(_w, _p, _fc, wid=_pid, expect=_pnm)
+                _code, _res = _cell_pin(_w, _p, _fc, wid=_pid, expect=_pnm, draft=(q.get("draft") or [""])[0] == "1")
                 return self._done(_code, json.dumps(_res, ensure_ascii=False).encode())
             if u.path == "/cell-archived":
                 return self._done(200, json.dumps(_arch_visible(), ensure_ascii=False).encode())
@@ -3866,6 +3892,7 @@ class H(BaseHTTPRequestHandler):
                 try: _pr = _pick_submit(tgt) if _sub else _pick_nav(tgt, _nav) if _nav else _pick_do(tgt, int(nv), text=_pt, lb=_plb, ed=_ed)
                 except Exception: return self._done(500)
                 finally: _PICK_BUSY.release()
+                if _pr.get("code"): return self._done(_pr["code"], _pr["body"])
                 _pr["ok"] = 1
                 return self._done(200, json.dumps(_pr).encode())
             if u.path == "/suggest":
@@ -3921,6 +3948,8 @@ class H(BaseHTTPRequestHandler):
                 for _bx in (q.get("c") or [])[:60]:          # c=@창ID:셀이름 (여러 개) — 창 ID 로 겨냥하고 이름으로 한 번 더 대조한다
                     _bw, _bs, _bn = _bx.partition(":")
                     if re.fullmatch(r"@\d+", _bw) and _bs: _bpk.append((_bw, _bn[:80]))
+                if (q.get("drafts",[""])[0]) == "1": return self._done(200, json.dumps({"ok": 1, "drafts": _bulk_drafts()}, ensure_ascii=False).encode())   # ✍️ 쓰던 글이 있는 셀만
+                _bdk = [x for x in (q.get("d") or [])[:60] if re.fullmatch(r"@\d+", x)]   # 쓰던 글이 지워져도 된다고 답한 창
                 _bm = (q.get("model",[""])[0])[:12]; _be = (q.get("effort",[""])[0])[:12]
                 _brd = (q.get("resvdel",[""])[0])[:40]
                 if _brd: return self._done(200 if _resv_cancel(_brd) else 404, json.dumps({"ok": 1, "resv": _resv_list()}, ensure_ascii=False).encode())
@@ -3932,7 +3961,7 @@ class H(BaseHTTPRequestHandler):
                     _relay_upd(_bbk, wait="Claude 로 돌아오는 중")
                     threading.Thread(target=_relay_return, args=(_bbk, "manual", "" if _bpf == "codex" else _bpf), daemon=True).start()
                     return self._done(200, json.dumps({"ok": 1, "relays": _relay_list()}, ensure_ascii=False).encode())
-                _bc, _br = _bulk_acct(_bpf, _bpk, _bgo, _bfc, _bm, _be, resv=(q.get("resv",[""])[0]) == "1")
+                _bc, _br = _bulk_acct(_bpf, _bpk, _bgo, _bfc, _bm, _be, resv=(q.get("resv",[""])[0]) == "1", dok=_bdk)
                 return self._done(_bc, json.dumps(_br, ensure_ascii=False).encode())
             if u.path == "/autocompact":
                 if not _rl_ok("autocompact", 30, 20): return self._done(429)
@@ -4212,9 +4241,10 @@ class H(BaseHTTPRequestHandler):
                                     for l in lines:
                                         pp=l.split("\t")
                                         if len(pp)>=2 and pp[0]==_old: out2.append(safe+"\t"+pp[1]); mig=True
+                                        elif len(pp)>=2 and pp[0]==safe: mig=True
                                         elif l.strip(): out2.append(l)
                                     if mig:
-                                        tmp=mapf+".tmp"; open(tmp,"w",encoding="utf-8").write("\n".join(out2)+"\n"); os.replace(tmp,mapf)
+                                        _put_file(mapf, "\n".join(out2)+"\n")
                             except Exception: pass
                         if rr.returncode==0 and _old and _old!=safe: _rename_follow(_old, safe, _rid)
                         return self._done(200 if rr.returncode==0 else 409)
@@ -4227,7 +4257,7 @@ class H(BaseHTTPRequestHandler):
                     if len([l for l in (lw.stdout or "").split("\n") if l.strip()])<=1:
                         return self._done(409, _WIN_LAST)
                     rr=subprocess.run([TMUX,"-L",SOCK,"kill-window","-t",_kt],capture_output=True,timeout=4)
-                    if rr.returncode==0: _layout_force_save()   # G4: 사용자가 명시적으로 닫음 → 축소 즉시 확정
+                    if rr.returncode==0: _layout_force_save(); _win_nums_sync(now=True)
                     return self._done(200 if rr.returncode==0 else 409, b"" if rr.returncode==0 else _WIN_MOVED)
                 sw=(q.get("swap",[""])[0]); wj=(q.get("with",[""])[0])
                 if sw.isdigit() and wj.isdigit():
@@ -4236,6 +4266,7 @@ class H(BaseHTTPRequestHandler):
                             and _win_name_ok(_sa, (q.get("name",[""])[0])[:60]) and _win_name_ok(_sb, (q.get("name2",[""])[0])[:60])):
                         return self._done(409, _WIN_MOVED)
                     rr=subprocess.run([TMUX,"-L",SOCK,"swap-window","-d","-s",_sa,"-t",_sb],capture_output=True,timeout=4)
+                    if rr.returncode==0: _win_nums_sync(now=True)
                     return self._done(200 if rr.returncode==0 else 409, b"" if rr.returncode==0 else _WIN_MOVED)
                 if op in WINOPS:
                     tmux(WINOPS[op],"-t",SESS); return self._done(200)
@@ -4272,7 +4303,7 @@ class H(BaseHTTPRequestHandler):
                 try: delta = int(q.get("delta",["0"])[0])
                 except Exception: delta = 0
                 newsz = max(10, min(28, cur + delta))
-                if FONTFILE and newsz != cur: open(FONTFILE,"w").write(str(newsz))
+                if FONTFILE and newsz != cur: _put_file(FONTFILE, str(newsz))
                 if AGENT and newsz != cur:                  # 실제 크기변화 있을 때만 ttyd 재시작(클램프 상태 연타가 라이브 터미널 끊던 버그)
                     subprocess.run(["launchctl","kickstart","-k","gui/%d/%s"%(UID,AGENT)], timeout=5)
                 return self._done(200, str(newsz).encode())
@@ -4476,6 +4507,7 @@ def _prune_backups():
 _SPOOL = os.path.join(HOME, ".claude", "work-status", ".say-spool")
 _SPOOL_RETRY, _SPOOL_TTL = 10, 600
 _SPOOL_NEXT = {}                                       # 부탁 id → 다음에 볼 시각(막혔을 때)
+_SPOOL_LAST = {}                                       # 부탁 id → 지난번에 막힌 (code, 까닭) — 10분이 지나 그만둘 때 그 까닭을 적는다
 def _spool_wid(name):
     """창 이름 → (창 ID, 못 찾은 까닭). 같은 이름 창이 둘이면 넣지 않는다(틀린 셀에 넣느니 안 넣는다)."""
     try:
@@ -4497,7 +4529,7 @@ def _spool_done(rid, code, why):
     except Exception: pass
     try: os.remove(os.path.join(_SPOOL, rid + ".json"))
     except Exception: pass
-    _SPOOL_NEXT.pop(rid, None)
+    _SPOOL_NEXT.pop(rid, None); _SPOOL_LAST.pop(rid, None)
 def _spool_once(now=None):
     """부탁 파일을 한 번 훑는다 → 끝낸(넣음·못 넣음) 수."""
     now = now or time.time(); n = 0
@@ -4507,7 +4539,7 @@ def _spool_once(now=None):
         p = os.path.join(_SPOOL, fn)
         if fn.endswith(".done"):
             try:
-                if now - os.path.getmtime(p) > 86400: os.remove(p)
+                if now - os.path.getmtime(p) > 2 * 86400: os.remove(p)
             except Exception: pass
             continue
         if not re.fullmatch(r"[A-Za-z0-9_-]{6,64}\.json", fn): continue   # 쓰는 중(.json.tmp)·엉뚱한 이름은 안 본다
@@ -4522,6 +4554,7 @@ def _spool_once(now=None):
         if not to or not txt.strip(): _spool_done(rid, 400, "받는 셀·글이 비었음"); n += 1; continue
         if len(txt) > 20000: _spool_done(rid, 413, "글이 너무 김(2만 자 넘음) — 결과는 파일로 두고 경로만"); n += 1; continue
         wid, why = _spool_wid(to); code, body = 404, b""
+        if wid and now - t0 >= _SPOOL_TTL: code, why = _SPOOL_LAST.get(rid) or (409, "그동안 이 맥의 허브가 못 봄"); wid = ""
         _im = globals().get("_input_mode")
         if wid and _im:
             try: _ready = _im(wid)
@@ -4531,6 +4564,7 @@ def _spool_once(now=None):
             try: code, body = _say_long(wid, to, txt)
             except Exception: code, body = 500, b""
             why = "" if code == 200 else _spool_why(code, body)
+            if b'"unsure": 1' in (body or b""): _spool_done(rid, code, why); n += 1; continue
         if code == 200:
             _spool_done(rid, 200, "넣음"); n += 1
             _hn = globals().get("_handoff_note")   # 📮 D4: 다른 기계에서 온 글도 넘김 판에 한 줄(시험이 이 구간을 떼어 가므로 globals().get)
@@ -4539,7 +4573,7 @@ def _spool_once(now=None):
                 except Exception: pass
             continue
         if now - t0 >= _SPOOL_TTL: _spool_done(rid, code, why + " · 10분 동안 못 넣어 그만둠"); n += 1; continue
-        _SPOOL_NEXT[rid] = now + _SPOOL_RETRY
+        _SPOOL_NEXT[rid] = now + _SPOOL_RETRY; _SPOOL_LAST[rid] = (code, why)
     return n
 def _spool_loop():
     while True:

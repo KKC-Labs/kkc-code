@@ -18,7 +18,7 @@ let terms = [];
 try {
   terms = fs.readFileSync(TERMS_FILE, 'utf8').split('\n')
     .filter(l => l.trim() && !l.startsWith('#'))
-    .map(l => { const p = l.split('\t'); return { bad: p[0].trim(), good: (p[1] || '').trim() }; })
+    .map(l => { const p = l.split('\t'); return { bad: p[0].trim(), good: (p[1] || '').trim(), not: (p[2] || '').split(',').map(s => s.trim()).filter(Boolean) }; })
     .filter(t => t.bad);
 } catch (e) { process.exit(0); }          // 목록을 못 읽으면 조용히 통과(가드가 작업을 막지 않는다)
 if (!terms.length) process.exit(0);
@@ -27,6 +27,7 @@ if (!terms.length) process.exit(0);
 const inp = d.tool_input || {};
 const FIELDS = ['script', 'prompt', 'description', 'title'];
 const ordered = terms.slice().sort((a, b) => b.bad.length - a.bad.length);
+const inWord = (v, at, t) => (t.bad.length <= 2 && /[가-힣]/.test(v[at - 1] || '')) || t.not.some(s => v.startsWith(s, at + t.bad.length));
 const hits = [];
 for (const f of FIELDS) {
   const v = inp[f];
@@ -37,9 +38,9 @@ for (const f of FIELDS) {
     let idx = v.indexOf(t.bad);
     while (idx !== -1) {
       const end = idx + t.bad.length;
-      if (!overlaps(idx, end)) {
+      if (!overlaps(idx, end) && !inWord(v, idx, t)) {
         taken.push([idx, end]);
-        hits.push({ field: f, term: t.bad, good: t.good, at: idx });
+        hits.push({ field: f, term: t.bad, good: t.good, line: v.slice(0, idx).split('\n').length });
       }
       idx = v.indexOf(t.bad, end);
     }
@@ -52,14 +53,18 @@ const mask = s => s.split('').join('·');
 const byTerm = new Map();
 for (const h of hits) {
   const k = h.term;
-  if (!byTerm.has(k)) byTerm.set(k, { good: h.good, fields: new Set(), n: 0 });
-  const e = byTerm.get(k); e.n++; e.fields.add(h.field);
+  if (!byTerm.has(k)) byTerm.set(k, { good: h.good, fields: new Map(), n: 0 });
+  const e = byTerm.get(k); e.n++;
+  if (!e.fields.has(h.field)) e.fields.set(h.field, new Set());
+  e.fields.get(h.field).add(h.line);
 }
 const lines = [];
 lines.push(`⛔ 문구 가드 — 이 ${TOOL} 프롬프트에 안전장치를 건드리는 표현이 ${hits.length}군데 있습니다. 호출을 막았습니다.`);
 lines.push('');
 for (const [term, e] of byTerm) {
-  lines.push(`  · ${mask(term)}  ${e.n}회  (필드: ${[...e.fields].join(', ')})  →  「${e.good}」 로 바꾸세요`);
+  // 몇 번째 줄인지도: 큰 워크플로 스크립트에서 자리를 찾느라 다시 쓰지 않게
+  const where = [...e.fields].map(([f, ls]) => `${f} ${[...ls].slice(0, 5).join(' · ')}번 줄${ls.size > 5 ? ' …' : ''}`).join(', ');
+  lines.push(`  · ${mask(term)}  ${e.n}회  (필드: ${where})  →  「${e.good}」 로 바꾸세요`);
 }
 lines.push('');
 lines.push('왜 막나: 이 표현이 들어가면 API 가 cyber 카테고리로 응답을 거부하고 Opus 4.8 로 강등됩니다.');

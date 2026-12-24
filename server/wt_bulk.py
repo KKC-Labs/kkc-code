@@ -10,7 +10,7 @@ from wt_cell import (_BULK_LOCK, _RELAY_ACT, _RELAY_F, _RELAY_LOCK, _RESV_ERRS, 
                      _map_pins, _relay_active, _relay_load, _relay_of_wid, _relay_srv, _tgt_lock)
 from wt_acct import (_acct_valid, _archived_labels, _bulk_live, _cell_pin, _list_profiles, _prof_active_label, _prof_config_dir, _prof_dir,
                      _prof_has_oauth, _profile_email, _respawn_safety)
-from wt_say import (_PICK_FOOT, _RL_WAIT, _bulk_rec, _bulk_screen, _bulk_state, _bulk_working, _input_box, _input_clear, _rl_modal, _say_to)
+from wt_say import (_PICK_FOOT, _RL_PREFILL, _RL_WAIT, _bulk_rec, _bulk_screen, _bulk_state, _bulk_working, _draft_block, _drafts_of, _input_box, _input_clear, _rl_modal, _say_to)
 from wt_models import _cell_models, _cm_forget
 from wt_usage import _split_limits, _usage_all
 def _tf_conf(): return {}                   # 공개판: TF 팀방 없음(부르는 곳은 모두 try 안)
@@ -127,13 +127,19 @@ def _pick_nav(tgt, key):
     if _pick_leave(tgt, lines) is None: return {"mode": "nav", "enter": 0, "err": "infield"}
     r = subprocess.run([TMUX, "-L", SOCK, "send-keys", "-t", tgt, key], timeout=4)
     return {"mode": "nav", "enter": 0, "err": "send"} if r.returncode else {"mode": "nav", "enter": 0, "moved": 1}
+def _pick_blocked(body):
+    """번호를 못 보낸 까닭(_say_to 의 본문) → 허브에 줄 본문. 남은 글이면 번호를 누른 사람에게 맞는 말로 바꾼다."""
+    try: o = json.loads((body or b"{}").decode("utf-8")) or {}
+    except Exception: o = {}
+    if o.get("err") == "leftover": o = {"ok": 0, "err": "leftover", "msg": "터미널 입력줄에 쓰던 글이 있어 안 눌렀어요 · 터미널 보기에서 확인해 주세요"}
+    return json.dumps(o or {"ok": 0, "err": "send", "msg": "번호를 넣지 못했어요 · 다시 눌러 주세요"}, ensure_ascii=False).encode()
 def _pick_do(tgt, n, wait=2.5, text="", lb="", ed=False):   # ed — 이미 적은 답을 고쳐 쓰기(text 가 비면 지우기만) · 2.5초 — 셀 화면이 느리게 다시 그려져도 바로 확정형을 커서형으로 오판하지 않게
     lines = _pick_cap(tgt, 60)
     k = lambda *a: subprocess.run([TMUX, "-L", SOCK, "send-keys", "-t", tgt] + list(a), timeout=4)
     if lb and not _pick_has(lines, n, lb): return {"mode": "gone", "enter": 0}
     if _PICK_FOOT.search("\n".join(lines[-3:])):            # 입력창이 떠 있다 = 글로 물은 질문 → 번호를 쳐서 보낸다
-        k("-l", "--", str(n)); time.sleep(0.12); k("Enter")
-        return {"mode": "prompt", "enter": 1}
+        c, b = _say_to(tgt, "", str(n))
+        return {"mode": "prompt", "enter": 1} if c == 200 else {"mode": "prompt", "enter": 0, "code": c, "body": _pick_blocked(b)}
     b_tab, b_opts, b_cur = _pick_sig(lines)
     _lab = dict(b_opts).get(n, ""); _bx = _PICK_BOX.match(_lab)   # ☑ 여러 개 고르기의 자유 입력 칸은 「[ ] Type something」
     _ty = _pick_typed(lines, n)
@@ -141,6 +147,7 @@ def _pick_do(tgt, n, wait=2.5, text="", lb="", ed=False):   # ed — 이미 적�
     if _ty or _PICK_FREE.match(_lab[_bx.end():] if _bx else _lab):
         text = " ".join(str(text or "").split())[:2000]      # 한 줄 입력칸이다 — 줄바꿈은 띄어쓰기로
         if not text and not _ty: return {"mode": "free", "enter": 0, "need": "text"}
+        if text.endswith(";"): text = text[:-1] + "\\;"
         at = b_cur or (n + 1 if _pick_submit_at(lines)[1] else 0)
         if not at: return {"mode": "free", "enter": 0, "err": "cursor"}
         for _ in range(abs(n - at)): k("Down" if n > at else "Up"); time.sleep(0.06)
@@ -350,7 +357,14 @@ def _bulk_accounts():
                 except Exception: pass
         out.append(e)
     return out
-def _bulk_acct(prof, picks, go, force=False, model="", effort="", cont_all=False, why="", resv=False):
+def _bulk_drafts():
+    ""
+    try:
+        r = subprocess.run([TMUX, "-L", SOCK, "list-windows", "-t", SESS, "-F", "#{window_id}\t#{window_name}"], capture_output=True, text=True, timeout=4)
+        nm = dict(l.split("\t", 1) for l in (r.stdout or "").splitlines() if "\t" in l)
+    except Exception: return []
+    return [{"wid": w, "name": nm[w], "text": t} for w, t in _drafts_of(list(nm)).items()]
+def _bulk_acct(prof, picks, go, force=False, model="", effort="", cont_all=False, why="", resv=False, dok=()):
     """GET /acct-bulk — go 없으면 계획(셀·계정·직전 결과·예약) · go=1 이면 고른 셀(창 ID·이름 짝)에 계정·모델·effort 를 **뒤에서** 차례로.
     셋 다 비우면(그대로) 할 일이 없다 → 400. 계정만 비우면 다시 띄우지 않고 모델·effort 만 넣는다. 결과 묶음은 gen 으로 가린다.
     resv 면 지금 바꾸지 않고 「한도 걸리면」 예약만 건다(계정 필수 · _resv_tick 이 걸리는 순간 cont_all 로 여기를 다시 부른다)."""
@@ -386,6 +400,10 @@ def _bulk_acct(prof, picks, go, force=False, model="", effort="", cont_all=False
         elif c not in pick: pick.append(c)
     if not pick: return 409, {"ok": 0, "err": "고른 셀 중 %s 셀이 없어요" % ("codex 에게 맡길 수 있는" if cdx else "지금 있는") + " · 목록을 새로 열어 주세요", "results": miss}
     if resv: return 200, {"ok": 1, "resv": _resv_add(pick, prof, model, effort), "n": len(pick), "results": miss}
+    if why != "resv" and not _BULK_LOCK.locked():
+        nd = [c for c in pick if (cdx or (prof and not (c["cur"] == prof and c["live"] == prof))) and not c.get("relay") and c["wid"] not in dok]
+        dr = _drafts_of([c["wid"] for c in nd])
+        if dr: return 409, _draft_block([(c["wid"], c["name"], dr[c["wid"]]) for c in nd if c["wid"] in dr])
     if not _BULK_LOCK.acquire(blocking=False):
         with _BULK_DL: cur = json.loads(json.dumps(_BULK["d"])) if _BULK["d"] else None
         return 409, {"ok": 0, "err": "다른 셀 바꾸기가 진행 중이에요", "busy": 1, "last": cur}   # 허브가 그 일을 따라 보게(codex 10번)
@@ -394,8 +412,8 @@ def _bulk_acct(prof, picks, go, force=False, model="", effort="", cont_all=False
          "results": [{"name": c["name"], "wid": c["wid"], "st": "기다림", "ok": 0, "same": 0, "blocked": "", "msg": "차례 기다림"} for c in pick] + miss}
     with _BULK_DL: _BULK["d"] = d
     try:
-        if cdx: threading.Thread(target=_bulk_run_codex, args=(pick, effort, force, d), daemon=True).start()
-        else: threading.Thread(target=_bulk_run, args=(pick, prof, force, d, model, effort, cont_all), daemon=True).start()
+        if cdx: threading.Thread(target=_bulk_run_codex, args=(pick, effort, force, d, dok), daemon=True).start()
+        else: threading.Thread(target=_bulk_run, args=(pick, prof, force, d, model, effort, cont_all, dok), daemon=True).start()
     except Exception:
         with _BULK_DL:
             d["run"] = 0
@@ -426,7 +444,7 @@ def _bulk_wf_msg(prof, wr):
     rid = re.sub(r"[^A-Za-z0-9_-]", "", str((wr or {}).get("runId") or ""))[:40]
     return ("계정을 %s(으)로 바꿨어요. 멈춘 워크플로 %s 는 처음부터 새로 돌리지 말고 이어 달려 주세요"
             "(Workflow 의 resumeFromRunId · 끝난 에이전트는 건너뜁니다). 하던 일 이어서 해 주세요." % (prof, rid))
-def _bulk_run(pick, prof, force, d, model="", effort="", cont_all=False):
+def _bulk_run(pick, prof, force, d, model="", effort="", cont_all=False, dok=()):
     """go=1 의 뒤쪽 — ① 계정은 셀마다 바로 앞에서 다시 재고 _cell_pin 을 차례로(조금씩 쉬며) ② 그다음 셀마다 모델·effort·「이어서」를
     입력줄에 넣고 확인한다(다 끝날 때까지 자물쇠를 쥔다)."""
     fu = []
@@ -450,12 +468,12 @@ def _bulk_run(pick, prof, force, d, model="", effort="", cont_all=False):
                     _bulk_set(x, st="진행", msg="계정 바꾸는 중")
                     try:
                         if rlo and rlo.get("st") == "codex": code, r = _relay_return(rlo["id"], "acct", prof)   # codex 가 하던 턴을 끊고 그 계정으로 Claude 를
-                        else: code, r = _cell_pin(str(f["i"]), prof, force, wid=c["wid"], expect=c["name"])
+                        else: code, r = _cell_pin(str(f["i"]), prof, force, wid=c["wid"], expect=c["name"], draft=c["wid"] in dok)
                     except Exception as ex: code, r = 500, {"err": "%s" % type(ex).__name__}
                     if not (code == 200 and r.get("ok")):
                         blk = str(r.get("blocked") or "")
                         _wfs = (r.get("workflow") or {}) if blk == "workflow" else {}      # 막힌 까닭: 일하는 중이거나, 한도 표식 없이 조용하거나(한도로 멈춘 런은 막히지 않는다)
-                        _bulk_set(x, ok=0, st="끝", blocked=blk, msg=(("조용한 워크플로가 있어 건너뜀" if _wfs.get("stalled") else "워크플로 실행 중이라 건너뜀") if blk == "workflow" else str(r.get("err") or r.get("note") or "못 바꿈")[:140]))
+                        _bulk_set(x, ok=0, st="끝", blocked=blk, code=code, msg="터미널에 쓰던 글이 있어 건너뜀" if blk == "draft" else (("조용한 워크플로가 있어 건너뜀" if _wfs.get("stalled") else "워크플로 실행 중이라 건너뜀") if blk == "workflow" else str(r.get("err") or r.get("note") or "못 바꿈")[:140]))
                         if k < len(pick) - 1: time.sleep(_BULK_GAP)
                         continue
                     head = "바꿈"; resp = True
@@ -473,8 +491,11 @@ def _bulk_run(pick, prof, force, d, model="", effort="", cont_all=False):
             _nw = r.get("id") if resp and isinstance(r, dict) and str(r.get("id") or "").startswith("@") else c["wid"]   # 계정 바꾸기가 창을 바꿔 끼웠으면 새 ID 로(12)
             fu.append({"k": k, "name": c["name"], "wid": _nw, "t": time.time() if resp else 0, "resp": resp, "want": prof if resp else "",
                        "head": head, "cmds": cmds, "done": []})
+        _resv_settle(d)                                      # ⏰ 예약으로 시작한 것이면 셀마다 바뀌었는지 예약 줄에(「이어서」 넣기를 기다리지 않고 바로)
         if fu: _bulk_follow(fu, d, wait=_BULK_WAIT_RESV if cont_all else None)
     finally:
+        try: _resv_settle(d)                                 # 도중에 예외로 끝나도 예약이 붕 뜨지 않게(한 번만 적는다)
+        except Exception: pass
         with _BULK_DL:
             for x in d["results"]:                         # 도중에 멈췄으면 남은 셀을 「기다림」으로 두지 않는다
                 if x.get("st") != "끝": x.update(ok=0, st="끝", msg=(x.get("msg") or "") + " · 멈춤")
@@ -484,11 +505,13 @@ def _bulk_run(pick, prof, force, d, model="", effort="", cont_all=False):
         try: _tf_forget(clear=False)                         # 팀방 기억을 비운다(계정 칸이 바로 바뀌게 · 모으던 옛 값도 다시 기억되지 않게)
         except Exception: pass
         _BULK_LOCK.release()
-def _bulk_run_codex(pick, effort, force, d):
+def _bulk_run_codex(pick, effort, force, d, dok=()):
     """go=1 · prof=codex 의 뒤쪽 — 고른 셀을 차례로 codex 에게 맡긴다(_relay_start · 셀 사이 조금 쉰다). 결과는 d 의 셀 줄에."""
     try:
         for k, c in enumerate(pick):
             x = d["results"][k]
+            if c["wid"] not in dok and _drafts_of([c["wid"]]):       # 물은 뒤에 새로 쓴 글 — 넘기면 사라진다
+                _bulk_set(x, ok=0, st="끝", blocked="draft", msg="터미널에 쓰던 글이 있어 건너뜀"); continue
             _bulk_set(x, st="진행", msg="codex 에게 넘기는 중")
             try: code, r = _relay_start(c["wid"], c["name"], "now", effort, force)
             except Exception as ex: code, r = 500, {"err": "%s" % type(ex).__name__}
@@ -726,14 +749,32 @@ def _resv_cancel(rid):
             if x.get("id") == rid and x.get("st") == "armed": x.update(st="cancel", done=int(time.time()), msg="취소함"); hit = True
         if hit: _resv_save(lst)
     return hit
+_RESV_TRIES = 5                        # 잠깐 막힌 것(tmux 가 바쁨 · 그 셀에 글 넣는 중)을 다시 해 보는 횟수 — 30초 · 1 · 2 · 4분 간격
+def _resv_settle(d):
+    ""
+    if d.get("why") != "resv": return
+    with _BULK_DL:
+        if d.get("settled"): return
+        d["settled"] = 1; by = {x["name"]: dict(x) for x in d["results"]}
+    now = int(time.time())
+    with _RESV_LOCK:
+        lst = _resv_load()
+        for x in lst:
+            r = by.get(x.get("name"))
+            if r is None or x.get("st") != "armed" or x.get("prof") != d.get("prof"): continue
+            msg = str(r.get("msg") or "")
+            if r.get("st") == "진행" or r.get("ok"): x.update(st="fired", done=now, gen=d["gen"], msg="한도라 바꿈"); continue
+            n = int(x.get("n") or 0) + (0 if r.get("blocked") in ("workflow", "draft") else 1)      # 워크플로가 돌거나 쓰던 글이 있어 막힌 것은 횟수로 안 센다(끝나면 바꾼다)
+            if "🧢" in msg or r.get("code") == 400 or n >= _RESV_TRIES: x.update(st="fail", done=now, gen=d["gen"], n=n, msg=(msg or "못 바꿈")[:120])
+            else: x.update(n=n, nx=now + 30 * 2 ** max(0, n - 1), msg=("다시 해 봄 · " + msg)[:120])
+        _resv_save(lst)
 def _resv_modal(wid):
     ""
     return bool(_rl_modal(wid))
-_RL_PREFILL = ["continue"]   # 한도에 걸리면 Claude Code 가 빈 입력줄에 미리 채우는 글(본체 2.1.296 armRateLimitAutoContinue · 5시간 한도+깃발) — 사람이 친 글이 아니다
 def _resv_tick():
     """12초마다(_scheduler) — 예약이 걸린 셀이 한도에 걸려 있으면(훅 신호 · 이름 대조) 같은 계정·모델·effort 끼리 묶어 여러 셀 바꾸기로 넘기고
-    「이어서」까지 넣게 한다. 그 예약은 끝남으로 적는다(한 번 쓰면 끝 · 결과는 그 바꾸기의 셀 줄에)."""
-    with _RESV_LOCK: armed = [x for x in _resv_load() if x.get("st") == "armed"]
+    「이어서」까지 넣게 한다. 예약 줄은 셀마다 **실제 결과**가 나온 뒤에 끝난다(_resv_settle · 바꾸는 동안은 _BULK_LOCK 이 두 번 시작하는 것을 막는다)."""
+    with _RESV_LOCK: armed = [x for x in _resv_load() if x.get("st") == "armed" and float(x.get("nx") or 0) <= time.time()]
     if not armed or _BULK_LOCK.locked(): return               # 진행 중인 바꾸기가 있으면 다음 주기에
     try: st = _agent_state_load().get("win") or {}
     except Exception: return
@@ -786,14 +827,9 @@ def _resv_tick():
         return
     code, res = _bulk_acct(g[0], [(h[1], h[2]) for h in grp], True, False, g[1], g[2], cont_all=True, why="resv")
     if code == 409 and res.get("busy"): return                    # 그사이 다른 바꾸기가 시작됐다 — 다음 주기에
-    ids = set(h[0]["id"] for h in grp); now = int(time.time())
-    with _RESV_LOCK:
-        lst = _resv_load()
-        for x in lst:
-            if x.get("id") in ids and x.get("st") == "armed":
-                x.update(st="fired" if code == 200 else "fail", done=now, gen=res.get("gen") or 0,
-                         msg="한도라 바꾸기 시작" if code == 200 else str(res.get("err") or "못 바꿈")[:120])
-        _resv_save(lst)
+    now = int(time.time())
+    if code != 200:                                               # 시작도 못 했다(계정이 없어짐 · 창 목록을 못 읽음) · 시작한 것은 _bulk_run 이 셀마다 적는다
+        _resv_settle({"why": "resv", "prof": g[0], "gen": 0, "results": [{"name": h[2], "st": "끝", "ok": 0, "code": code, "msg": str(res.get("err") or "못 바꿈")} for h in grp]})
     try: OPLOG.append({"t": now, "m": "RESV", "p": "한도 예약 → %s · %s" % (g[0], ", ".join(h[2] for h in grp)[:80]), "c": code})
     except Exception: pass
 
@@ -873,6 +909,7 @@ def _relay_codex_limit(cdir):
                 sz = os.path.getsize(f); fh.seek(max(0, sz - 400000)); buf = fh.read()
         except Exception: continue
         for ln in reversed(buf.split(b"\n")):
+            if b'"response_item"' in ln[:200]: continue
             if b"usage limit" in ln and b"try again at" in ln:
                 ta = _relay_codex_again(ln)
                 if ta > time.time(): return int(ta), 100.0
@@ -958,6 +995,13 @@ def _relay_pane(wid):
         if r.returncode != 0 or len(f) != 6 or f[0] != wid: return None
         return f[1], f[2], f[3], f[4], f[5]
     except Exception: return None
+def _relay_gone(r):
+    ""
+    try: o = subprocess.run([TMUX, "-L", SOCK, "list-windows", "-a", "-F", "#{pid} #{window_id}"], capture_output=True, text=True, timeout=4)
+    except Exception: return False
+    ids = [l.split() for l in (o.stdout or "").splitlines() if len(l.split()) == 2]
+    if o.returncode != 0 or not ids or (r.get("srv") and ids[0][0] != r["srv"]): return False
+    return r.get("wid") not in [x[1] for x in ids]
 def _relay_tx(sid):
     try:
         hit = glob.glob(os.path.join(_PROJDIR, "*", sid + ".jsonl")) if sid else []
@@ -1279,6 +1323,7 @@ def _relay_start(wid, name, why, effort="", force=False):
     if not cx["ok"]: return 400, {"ok": 0, "err": cx["why"] or "codex 를 쓸 수 없어요", "name": name}
     if effort and effort not in cx["efforts"]: return 400, {"ok": 0, "err": "모르는 effort 예요", "name": name}
     pn = _relay_pane(wid)
+    if not pn and not _relay_gone({"wid": wid}): return 409, {"ok": 0, "err": "셀을 확인하지 못했어요 · 잠시 뒤 다시", "name": name, "retry": 1}
     if not pn or pn[1] != name: return 409, {"ok": 0, "err": "창이 바뀌었어요 · 목록을 새로 열어 주세요", "name": name}
     idx, _nm, ppid, cwd, sc = pn
     srv = _relay_srv()
@@ -1367,6 +1412,8 @@ def _relay_return_in(rid, how, prof):
     if r.get("srv") and _relay_srv() not in ("", r["srv"]):   # tmux 가 다시 떴다 — 창 ID 가 다른 셀일 수 있다(틱이 다시 짝을 찾는다)
         _relay_upd(rid, wait="돌아오지 못함 · tmux 가 다시 떴어요(잠시 뒤 다시)"); return 409, {"ok": 0, "err": "tmux 가 다시 떠 셀을 다시 찾는 중이에요"}
     pn = _relay_pane(r["wid"])
+    if not pn and not _relay_gone(r):
+        _relay_upd(rid, wait="돌아오지 못함 · 셀을 확인하지 못했어요(다시 눌러 주세요)"); return 409, {"ok": 0, "err": "셀을 확인하지 못했어요 · 잠시 뒤 다시"}
     if not pn:
         _relay_upd(rid, st="gone", done=int(time.time()), msg="창이 없어졌어요"); return 404, {"ok": 0, "err": "창이 없어졌어요"}
     idx, nm, ppid, cwd, sc = pn
@@ -1384,7 +1431,7 @@ def _relay_return_in(rid, how, prof):
             _relay_upd(rid, wait="돌아오지 못함 · codex 턴을 끊지 못했어요(다시 눌러 주세요)")   # 「돌아오는 중」으로 남겨 두지 않는다
             return 202, {"ok": 0, "wait": 1, "err": "codex 턴을 끊지 못했어요 · 잠시 뒤 다시"}
     p = prof or _map_pins().get(nm) or "default"
-    code, res = _cell_pin(idx, p, True, wid=r["wid"], expect=nm)
+    code, res = _cell_pin(idx, p, True, wid=r["wid"], expect=nm, draft=True)      # 판이 codex 화면이라 Claude 입력줄이 없다
     if code == 200 and res.get("ok"):
         _relay_upd(rid, st="back", back_t=int(time.time()), how=how, name=nm, back_prof=p if p != "default" else "", wait="Claude 가 다시 뜨는 중",
                    **({"wid": res["id"]} if str(res.get("id") or "").startswith("@") else {}))   # 창을 바꿔 끼웠으면 새 ID(12)
@@ -1493,7 +1540,7 @@ _RELAY_LIMTXT = re.compile(r"continuing automatically|esc or type to cancel", re
 _RELAY_HB_WAIT = 120                  # 보낸 인계 글이 셀 기록에 안 보이면 다시 넣기까지 기다리는 시간(초) — 두 번까지
 _RELAY_HB = {}                        # 이어받기 → 인계 글을 보낸 기록 {t, p(셀 기록 파일), off, n} — 레지스트리 저장이 실패해도 두 번 보내지 않게
 def _relay_hb_seen(hb, tok):
-    """보낸 뒤 그 셀 기록(off 바이트 뒤)에 인계 글(고유 표식 = 요약 경로)이 사람 말로 적혔나."""
+    ""
     p, off = (hb or {}).get("p") or "", int((hb or {}).get("off") or 0)
     if not p: return False
     try:
@@ -1501,7 +1548,7 @@ def _relay_hb_seen(hb, tok):
             f.seek(off); buf = f.read(8000000)
     except Exception: return False
     tk = tok.encode("utf-8")
-    return any(tk in ln and b'"user"' in ln for ln in buf.split(b"\n"))
+    return any(tk in ln and (b'"user"' in ln or b'"enqueue"' in ln or b'"queued_command"' in ln) for ln in buf.split(b"\n"))
 def _relay_handback(r):
     """Claude 가 돌아온 셀에 인계 글을 넣는다 → (상태, 글). 상태: done(넣었고 셀 기록에서 확인) · wait(기다림) · defer(계정이 아직 한도 — 시간 상한을 미룸) ·
     gone(창 없음) · fail(다른 대화로 떴음 · 두 번 넣어도 기록에 안 보임).
@@ -1509,7 +1556,7 @@ def _relay_handback(r):
     한도 막대·주간 선택창 아님 · 그 계정 사용량에 100%·초기화 전 통이 없음. 보낸 뒤엔 셀 기록에 올랐는지 본다(tmux 가 실패해도 200 이 온다)."""
     if _BULK_LOCK.locked(): return "wait", "다른 바꾸기가 끝나길 기다림"
     pn = _relay_pane(r["wid"])
-    if not pn: return "gone", "창이 없어졌어요"
+    if not pn: return ("gone", "창이 없어졌어요") if _relay_gone(r) else ("wait", "셀을 확인하지 못함")
     idx, nm, ppid, cwd, sc = pn
     if "codex-relay.py" in sc: return "wait", "아직 codex 판"
     tok = os.path.join(r["dir"], "summary.md")
@@ -1544,8 +1591,8 @@ def _relay_handback(r):
     try: _relay_upd(r["id"], hb_t=hb["t"], hb_p=rec, hb_off=off, hb_n=hb["n"])
     except Exception: pass
     try: code, _b = _say_to(r["wid"], nm, _relay_back_msg(r, sp), strict=True)
-    except Exception: code = 500
-    if code != 200:
+    except Exception: code, _b = 500, b""
+    if code != 200 and b'"unsure": 1' not in (_b or b""):
         _RELAY_HB.pop(r["id"], None)
         try: _relay_upd(r["id"], hb_t=0, hb_n=hb["n"] - 1)
         except Exception: pass
@@ -1555,14 +1602,16 @@ def _relay_handback(r):
         if _relay_hb_seen(hb, tok): return "done", sp
         time.sleep(0.5)
     return "wait", "인계 글이 기록에 오르길 기다림"
+_RELAY_REMAP_S = 600                   # tmux 가 다시 뜬 뒤 그 셀을 찾는 상한(초) — 복원이 창을 다 만들고 하나씩 띄운다(부팅 직후엔 몇 분)
 def _relay_remap(r):
-    """tmux 가 다시 뜬 뒤(재부팅) 그 셀의 새 창 ID — 이름이 정확히 하나이고, 그 판이 이 이어받기 실행기(같은 폴더)거나 맡길 때의 sid 를 담은
-    resume-cell 일 때만. 아니면 「」(남의 셀에 인계하지 않는다)."""
+    ""
     try:
-        out_ = subprocess.run([TMUX, "-L", SOCK, "list-panes", "-s", "-t", SESS, "-F", "#{window_id}\t#{window_name}\t#{pane_start_command}"],
-                              capture_output=True, text=True, timeout=4).stdout or ""
-    except Exception: return ""
-    c = [f for f in (l.split("\t", 2) for l in out_.splitlines()) if len(f) == 3 and f[1] == r.get("name")]
+        o = subprocess.run([TMUX, "-L", SOCK, "list-panes", "-s", "-t", SESS, "-F", "#{window_id}\t#{window_name}\t#{pane_start_command}"],
+                           capture_output=True, text=True, timeout=4)
+    except Exception: return None
+    if o.returncode != 0: return None
+    c = [f for f in (l.split("\t", 2) for l in (o.stdout or "").splitlines()) if len(f) == 3 and f[1] == r.get("name")]
+    if not c or (len(c) == 1 and not c[0][2].strip()): return None
     if len(c) != 1: return ""
     sc = c[0][2]
     return c[0][0] if ((r.get("dir") and r["dir"] in sc) or (r.get("sid") and r["sid"] in sc)) else ""
@@ -1577,16 +1626,23 @@ def _relay_tick():
             now = int(time.time())
             if srv and r.get("srv") and r["srv"] != srv:
                 w2 = _relay_remap(r)
+                if w2 is None and now - int(r.get("lost") or now) < _RELAY_REMAP_S:
+                    _relay_upd(r["id"], lost=int(r.get("lost") or now), wait="tmux 가 다시 떠 셀을 찾는 중"); continue
                 if not w2:
                     _relay_upd(r["id"], st="gone", done=now, msg="tmux 가 다시 떠 그 셀을 못 찾았어요 · 요약: %s" % os.path.join(r["dir"], "summary.md"))
                     try: _relay_summary(r)
                     except Exception: pass
                     continue
-                _relay_upd(r["id"], wid=w2, srv=srv); r.update(wid=w2, srv=srv)
+                _relay_upd(r["id"], wid=w2, srv=srv, lost=0, wait=""); r.update(wid=w2, srv=srv)
             elif srv and not r.get("srv"):
                 _relay_upd(r["id"], srv=srv); r["srv"] = srv
             pn = _relay_pane(r["wid"])
-            if not pn: _relay_upd(r["id"], st="gone", done=now, msg="창이 없어졌어요"); continue
+            if not pn and not _relay_gone(r): continue
+            if not pn:
+                _relay_upd(r["id"], st="gone", done=now, msg="창이 없어졌어요 · 요약: %s" % os.path.join(r["dir"], "summary.md"))
+                try: _relay_summary(r)                           # 다른 끝(못 찾음 · 실패)과 같게 — codex 가 한 일을 볼 길을 남긴다
+                except Exception: pass
+                continue
             if pn[1] != r.get("name"):                           # 같은 tmux 서버의 같은 창 — 사람이 이름을 바꿨다
                 _relay_upd(r["id"], name=pn[1]); r["name"] = pn[1]
             if r["st"] == "codex":

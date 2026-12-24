@@ -6,7 +6,7 @@ def _sids_in_use(exclude_win=""):
     busy = {}
     try:
         rows = subprocess.run([TMUX, "-L", SOCK, "list-panes", "-a", "-F",
-                               "#{window_index}\t#{pane_pid}"],
+                               "#{window_index}\t#{pane_pid}\t#{window_name}"],
                               capture_output=True, text=True, timeout=6).stdout
         snap = subprocess.run(["ps", "-axo", "pid=,ppid=,args="],
                               capture_output=True, text=True, timeout=8).stdout
@@ -18,10 +18,12 @@ def _sids_in_use(exclude_win=""):
         if len(f) < 2: continue
         kids.setdefault(f[1], []).append(f[0])
         args[f[0]] = f[2] if len(f) > 2 else ""
+    names = {}                                 # 지금 번호 → 창 이름(훅 상태의 번호가 낡았는지 아래에서 견준다)
     for ln in rows.splitlines():
-        f = ln.split("\t")
+        f = ln.split("\t", 2)
         if len(f) < 2: continue
         widx, pp = f[0], f[1]
+        if len(f) == 3: names[widx] = f[2][:40]
         if exclude_win and widx == str(exclude_win): continue
         for pid in [pp] + kids.get(pp, []):
             mm = re.search(r"(?:--resume|resume-cell\.sh)\s+([0-9a-f-]{36})", args.get(pid, ""))
@@ -29,9 +31,14 @@ def _sids_in_use(exclude_win=""):
     try:
         st = (_agent_state_load().get("win") or {})
         for widx, w in st.items():
-            if exclude_win and str(widx) == str(exclude_win): continue
+            widx = str(widx); nm = str((w or {}).get("name") or "")[:40]
+            if names and nm and names.get(widx) != nm:
+                own = [i for i, n in names.items() if n == nm]
+                if not own: continue
+                if len(own) == 1: widx = own[0]
+            if exclude_win and widx == str(exclude_win): continue
             sd = (w or {}).get("sid")
-            if sd: busy.setdefault(sd, str(widx))
+            if sd: busy.setdefault(sd, widx)
     except Exception: pass
     return busy
 
@@ -109,8 +116,12 @@ def _best_win_sid(win, name="", cwd="", exclude=None, ppid="", t0=None):
         mt = _mt(s)
         if mt is not None: cands[s] = (src, mt)
     try:
-        w = (_agent_state_load().get("win") or {}).get(win) or {}
-        if w.get("sid") and (not name or w.get("name") == name):
+        st = _agent_state_load().get("win") or {}
+        w = st.get(win) or {}
+        if name and str(w.get("name") or "")[:40] != name[:40]:
+            same = [x for x in st.values() if isinstance(x, dict) and str(x.get("name") or "")[:40] == name[:40]]
+            w = same[0] if len(same) == 1 else {}
+        if w.get("sid"):
             live = (not t0) or (w.get("ts") or 0) >= t0
             _add("live" if live else "state", w["sid"])
             if live and w["sid"] in cands and t0 and cands[w["sid"]][1] >= t0 and _sid_kind(w["sid"]) == "cli":
@@ -240,6 +251,9 @@ def _sid_for_win(win, _memo={}):   # _memo: 판정 기억(아래 ⚡) — 함수
         f = (r.stdout or "").rstrip("\n").split("\t")
         if len(f) == 4 and f[0] == win: name, cwd, ppid = f[1], f[2], f[3]
     except Exception: pass
+    if ppid and ent and str(ent.get("n") or "") != name:
+        same = [w for w in lay if isinstance(w, dict) and str(w.get("n") or "") == name]
+        ent = same[0] if len(same) == 1 else None
     if not ent and not ppid: return ""
     _k = None
     if ppid:

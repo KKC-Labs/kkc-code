@@ -115,7 +115,15 @@ def sids_in_use(exclude_win=""):
     try:
         _asf = [p for p in (HOME + "/Library/Application Support/kkc-code/webterm-agent-state.json", HOME + "/Library/Application Support/webterm/webterm-agent-state.json") if os.path.exists(p)]
         st = json.load(open(_asf[0]))
+        names = dict(l.split("\t", 1) for l in sh([TM, "-L", "claude-web", "list-windows", "-t", "claude", "-F", "#{window_index}\t#{window_name}"], timeout=20).splitlines() if "\t" in l)
         for win, w in (st.get("win") or {}).items():
+            nm = str((w or {}).get("name") or "")[:40]
+            if names and nm and names.get(str(win), "")[:40] != nm:
+                own = [i for i, n in names.items() if n[:40] == nm]
+                if not own:
+                    continue
+                if len(own) == 1:
+                    win = own[0]
             if exclude_win and str(win) == str(exclude_win):
                 continue
             sd = (w or {}).get("sid")
@@ -397,7 +405,7 @@ def main():
     #   버전당 한 번만 알린다(매일 같은 소리를 하면 아무도 안 읽는다).
     stuck = []
     for win, name, status, data in rows:
-        if data and "내용매칭" in status:
+        if data and "내용매칭" in status and not (data[2] or "").strip():
             continue
         v = running_version(pids.get(win, "0"))
         if v and not ver_ge(v, inst):

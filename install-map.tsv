@@ -24,6 +24,7 @@ harness/accounts/cc-profile-rm.sh	.kkc-code/cc-profile-rm.sh
 harness/accounts/cc-profile-use.sh	.kkc-code/cc-profile-use.sh
 harness/accounts/cc-restart-sessions.sh	.kkc-code/cc-restart-sessions.sh
 harness/boot/cc-nightly-cell-restart.py	.kkc-code/cc-nightly-cell-restart.py
+harness/boot/codex-hook.py	.kkc-code/codex-hook.py
 harness/boot/codex-relay.py	.kkc-code/codex-relay.py
 harness/boot/resume-cell.sh	.kkc-code/resume-cell.sh
 harness/boot/ts-bind-exec.sh	.kkc-code/ts-bind-exec.sh

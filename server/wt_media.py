@@ -48,7 +48,7 @@ def _tmux_proxy(op, arg, timeout=12.0, extra=()):
         _now = _t.time()
         for _p in _g.glob(os.path.join(_fp_dir(), ".wt-fp-*")) + _g.glob("/tmp/.wt-fp-*"):   # 뒤쪽은 옛 판이 남긴 것
             try:
-                if _now - os.path.getmtime(_p) > 600: os.remove(_p)
+                if _now - os.stat(_p).st_ctime > 600: os.remove(_p)
             except Exception: pass
     except Exception: pass
     fd, out = tempfile.mkstemp(prefix=".wt-fp-", dir=_fp_dir()); os.close(fd)
@@ -166,24 +166,25 @@ def froot_why(p, _for_open=False):
     h = os.path.realpath(os.path.expanduser("~"))
     if not isinstance(p, str) or not p.startswith("/") or "\0" in p or len(p) > 1024: return "path"
     np = os.path.normpath(p); h0 = os.path.normpath(os.path.expanduser("~"))
+    cf = lambda x: x.casefold()
     if h0 != h and (np == h0 or np.startswith(h0 + os.sep)): np = h + np[len(h0):]      # 홈 자체가 바로가기 아래일 때(/var → /private/var) 같은 꼴로 견준다
-    if np == h: return "home"
-    if not np.startswith(h + os.sep): return "outside"
-    parts = os.path.relpath(np, h).split(os.sep)
+    if cf(np) == cf(h): return "home"
+    if not cf(np).startswith(cf(h) + os.sep): return "outside"
+    parts = os.path.relpath(cf(np), cf(h)).split(os.sep)
     if any(x.startswith(".") for x in parts): return "hidden"
-    if parts[0] in _FROOT_DENY_TOP: return "system"
+    if parts[0] in {cf(x) for x in _FROOT_DENY_TOP}: return "system"
     if any(_SECRET_NAME.search(x) or _FROOT_SECRETISH.search(x) for x in parts): return "secret"
     if not _for_open:
         for loc in _FROOT_FIXED:
             r = os.path.normpath(_fileroot("", loc))
-            if np == r or np.startswith(r + os.sep): return "covered"          # 이미 허용 폴더(보호 폴더도 여기서 걸러 파일 시스템을 안 건드린다)
+            if cf(np) == cf(r) or cf(np).startswith(cf(r) + os.sep): return "covered"          # 이미 허용 폴더(보호 폴더도 여기서 걸러 파일 시스템을 안 건드린다)
     st = os.path.realpath(os.path.dirname(JOBS) or h)
     try:
         rp = os.path.realpath(np)
     except Exception:
         return "path"
     if rp != np: return "link"                                                  # 바로가기가 낀 경로는 안 받는다(가리키는 곳이 바뀌면 다른 폴더가 열린다)
-    if rp == st or rp.startswith(st + os.sep) or st.startswith(rp + os.sep): return "state"
+    if cf(rp) == cf(st) or cf(rp).startswith(cf(st) + os.sep) or cf(st).startswith(cf(rp) + os.sep): return "state"
     if not os.path.isdir(rp): return "notdir"
     return ""
 
@@ -243,13 +244,13 @@ def _subpath(root, sub):
 def _tcc_guarded(p):
     ""
     try:
-        h = os.path.realpath(os.path.expanduser("~"))
-        rp = os.path.realpath(p)
-        for d in ("Desktop", "Documents", "Downloads"):
+        h = os.path.realpath(os.path.expanduser("~")).casefold()
+        rp = os.path.realpath(p).casefold()
+        for d in ("desktop", "documents", "downloads"):
             r = os.path.join(h, d)
             if rp == r or rp.startswith(r + os.sep): return True
-        if rp.startswith("/Volumes/"): return True
-        if rp.startswith(os.path.join(h, "Library", "CloudStorage") + os.sep): return True
+        if rp.startswith("/volumes/"): return True
+        if rp.startswith(os.path.join(h, "library", "cloudstorage") + os.sep): return True
     except Exception:
         pass
     return False
@@ -761,9 +762,9 @@ def _file_serve(h, q):
     if _loc_blocked((q.get("loc") or [""])[0], _fix_fname((q.get("sub") or [""])[0]), fn):   # 🔒 코드 레포·보고서의 숨김 경로·비밀 이름
         return h._done(403, b'{"err":"blocked"}')
     fp = os.path.realpath(os.path.join(cwd, fn)); rc = os.path.realpath(cwd)
-    if not (fp == rc or fp.startswith(rc + os.sep)):
-        return h._done(404, b'{"err":"not found"}')
     _loc = (q.get("loc") or [""])[0]
+    if not (fp == rc or fp.startswith(rc + os.sep)) and not (_loc == "shots" and _subpath(cwd, fn) == fp):
+        return h._done(404, b'{"err":"not found"}')
     if _loc_blocked_real(_loc, _fileroot(fw, _loc), fp):   # 🔒 바로가기를 푼 실제 경로도 숨김 · 비밀 이름이면 막는다
         return h._done(403, b'{"err":"blocked"}')
     inline = bool((q.get("inline") or [""])[0])      # 🖼미리보기·재생은 inline(브라우저가 바로 그린다)

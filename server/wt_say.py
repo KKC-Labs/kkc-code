@@ -9,7 +9,7 @@ from wt_base import JOBS, SOCK, TMUX, _PROJDIR
 from wt_sid import _agent_state_load, _sid_for_win
 from wt_record import _SYSREM, _cell_record, _newest_in_dir, _unpaste
 from wt_tmux import _snap_clear, _snap_get, _with_snap, tmux
-from wt_cell import _active_prof, _map_pins, _prof_cap_state, _tgt_lock, _win_ident
+from wt_cell import _active_prof, _claude_start_from_ps, _map_pins, _prof_cap_state, _tgt_lock, _win_ident
 
 # 📍wt_say:1
 def _win_name_ok(tgt, want):
@@ -156,6 +156,25 @@ def _input_box(tgt):
     m, out = _ib_scan(tgt)
     return out if m == "prompt" else None
 def _input_mode(tgt): return _ib_scan(tgt)[0]
+_RL_PREFILL = ["continue"]   # 한도에 걸리면 Claude Code 가 빈 입력줄에 미리 채우는 글(본체 2.1.296 armRateLimitAutoContinue · 5시간 한도+깃발) — 사람이 친 글이 아니다
+def _drafts_of(tgts):
+    ""
+    def one(t):
+        try: m, rows = _ib_scan(t)
+        except Exception: return ""
+        if not rows or rows == _RL_PREFILL: return ""
+        s = re.sub(r"\s+", " ", " ".join(r.strip() for r in rows)).strip()
+        return ("! " + s) if s and m == "bash" else s
+    had = [t for t in tgts if one(t)]
+    if not had: return {}
+    time.sleep(0.6)
+    got = {t: one(t) for t in had}
+    return {t: (s[:60] + "…" if len(s) > 60 else s) for t, s in got.items() if s}
+def _draft_block(items):
+    """쓰던 글이 있어 멈춘 응답(409 본문) — items = [(창 ID, 셀 이름, 글 앞부분)]. 허브가 이 목록으로 묻고, 하겠다면 draft=1(한 셀) · d=창ID(여러 셀)로 다시 보낸다."""
+    nm = ", ".join(n for _w, n, _t in items[:4]) + (" 외 %d개" % (len(items) - 4) if len(items) > 4 else "")
+    return {"ok": 0, "blocked": "draft", "drafts": [{"wid": w, "name": n, "text": t} for w, n, t in items],
+            "err": "터미널에 보내지 않은 글이 있어요(%s) · 보내거나 지운 뒤 다시 눌러 주세요" % nm}
 def _copy_mode_off(tgt):
     _sg = globals().get("_snap_get"); _sv = _sg(tgt, "mode") if _sg else None
     if _sv == "0": return                                # 📸 떠 둔 장에서 copy-mode 아님 — tmux 를 안 띄운다(「1」이면 아래에서 풀고 장은 tmux() 가 버린다)
@@ -184,13 +203,37 @@ def _ib_json(d): return json.dumps(d, ensure_ascii=False).encode()
 _SEND_FAIL = _ib_json({"ok": 0, "err": "send", "msg": "셀에 글을 넣지 못했어요 · 다시 보내 주세요"})
 _MERGE_STUCK = _ib_json({"ok": 0, "err": "stuck", "msg": "새 글을 붙이지 못했어요 · 꺼낸 대기 글은 터미널 입력줄에 있어요(터미널 보기에서 확인해 주세요)"})
 def _rc0(r): return r is None or getattr(r, "returncode", 1) == 0   # None = 결과를 모름(옛 wt_tmux · 시험 대역) → 예전처럼 성공으로 본다(섞인 판에서 전 셀 보내기가 막히지 않게)
+_SEND_UNSURE = _ib_json({"ok": 0, "err": "screen", "unsure": 1, "msg": "글이 들어갔는지 확인하지 못했어요 · 다시 보내기 전에 터미널 보기에서 확인해 주세요"})   # err 는 허브가 이미 아는 이름이라 저절로 다시 보내지 않는다 · unsure = 이미 들어갔을 수 있다(서버 안 다시 보내기도 이 표시를 본다)
 def _send(*a):
     ""
+    if "-l" in a and str(a[-1]).endswith(";"): a = a[:-1] + (str(a[-1])[:-1] + "\\;",)
     try: return _rc0(tmux(*a))
     except Exception: return False
+def _enter_seen(tgt, back=12.0, hold=6.0):
+    ""
+    t0 = time.time(); seen = 0
+    while True:
+        m, box = _ib_scan(tgt)
+        if m == "prompt" and not box: return True
+        now = time.time()
+        if m != "err":
+            seen = seen or now
+            if now - seen >= hold: return False if m == "prompt" else None
+        if now - t0 >= (back + hold if seen else back): return None
+        time.sleep(0.4)
+def _enter(tgt):
+    ""
+    try: ok = _rc0(tmux("send-keys", "-t", tgt, "Enter"))
+    except subprocess.TimeoutExpired: ok = _enter_seen(tgt)
+    except Exception: ok = False
+    if ok: return None
+    return (409, _SEND_UNSURE) if ok is None else _sent_fail(tgt)
 def _sent_fail(tgt):
     ""
     try:
+        for _ in range(20):
+            if _ib_scan(tgt)[0] != "err": break
+            time.sleep(0.4)
         _ic = globals().get("_input_clear")
         if _ic: _ic(tgt)
     except Exception: pass
@@ -201,6 +244,26 @@ _IB_NOTREADY = _ib_json({"ok": 0, "err": "notready", "msg": "Claude 입력줄이
 _IB_WORKING = _ib_json({"ok": 0, "err": "working", "msg": "셀이 일하는 중이에요"})   # idle 보내기(자동 압축)만 — 대화 보기 보내기는 일하는 중에도 넣는다(대기 글)
 _SEL_BLOCK = _ib_json({"ok": 0, "err": "dialog", "msg": "선택창이 떠 있어요 · 터미널 보기에서 골라 주세요"})   # 판정은 아래 /pick 구간의 _sel_dialog
 _SHELL_BLOCK = _ib_json({"ok": 0, "err": "shell", "msg": "터미널 입력줄이 셸(!) 모드예요 · 터미널 보기에서 확인해 주세요"})
+_CLAUDE_OFF = _ib_json({"ok": 0, "err": "shell", "msg": "이 셀의 Claude 가 꺼져 있어요 · 셀을 다시 시작해 주세요"})
+def _claude_down(tgt, young=180, fresh=60):
+    """입력줄이 안 보이는 셀이 지금 글을 못 받나 → "off"(Claude 가 꺼진 맨 셸) · "boot"(판이 뜬 지 fresh 초 · claude 가 뜬 지 young 초 안) · ""(보내도 된다 · 모름)."""
+    try:
+        r = subprocess.run([TMUX, "-L", SOCK, "display", "-p", "-t", tgt, "#{pane_pid}\t#{window_index}\t#{window_name}\t#{pane_current_command}\t#{pane_start_command}"], capture_output=True, text=True, timeout=4)
+        f = (r.stdout or "").rstrip("\n").split("\t", 4)
+        if r.returncode != 0 or len(f) != 5 or not f[0].isdigit() or "codex-relay.py" in f[4]: return ""
+        a = (_agent_state_load().get("win") or {}).get(f[1])            # 허브 「새 셀」로 연 창은 시작 명령이 비어 있다 — 훅이 보고한 셀이면 Claude 셀이다
+        if "resume-cell.sh" not in f[4] and not (isinstance(a, dict) and a.get("sid") and (a.get("name") or "")[:40] == f[2][:40]): return ""
+        ps = subprocess.run(["ps", "-axo", "pid=,ppid=,lstart=,comm="], capture_output=True, text=True, timeout=8, env=dict(os.environ, LC_ALL="C", LANG="C")).stdout or ""
+        ln = next((x.split() for x in ps.splitlines() if x.split()[:1] == [f[0]]), None)
+        if not ln: return ""
+        now = time.time(); cl = _claude_start_from_ps(ps, f[0])
+        if cl: return "boot" if now - cl < young else ""
+        age = now - time.mktime(time.strptime(" ".join(ln[2:7]), "%a %b %d %H:%M:%S %Y"))
+        if age < fresh: return "boot"
+        if os.path.basename(f[3]).lstrip("-") not in ("zsh", "bash", "sh", "fish"): return ""
+        if age < young and "resume-cell.sh" in (subprocess.run(["ps", "-o", "args=", "-p", f[0]], capture_output=True, text=True, timeout=4).stdout or ""): return "boot"   # 바쁜 기계에선 claude 가 뜨기까지 1분을 넘는다(끝나면 판이 맨 zsh 로 바뀐다)
+        return "off"
+    except Exception: return ""
 def _locked(tgt, fn, *a):
     lk = _tgt_lock(tgt)
     if not lk.acquire(timeout=12): return 409, _IB_BUSY
@@ -256,6 +319,8 @@ def _say_to_in(tgt, want, txt, clear, merge, strict=False, T=None, idle=False):
     _md = _input_mode(tgt)
     if _sd is None or _md == "err": return 409, _IB_NOTREADY
     if _md == "bash": return 409, _SHELL_BLOCK           # 🐚 셸 모드 입력줄에 쳐 넣지 않는다(위 주석)
+    _dn = _claude_down(tgt) if _md is None else ""
+    if _dn: return 409, (_IB_NOTREADY if _dn == "boot" else _CLAUDE_OFF)
     if strict and _input_mode(tgt) != "prompt": return 409, _IB_NOTREADY
     _lo = _ib_check(tgt, clear)
     (globals().get("_snap_clear") or (lambda: None))()   # 📸 읽기 검사 끝 — 합치기 · 치기 직전 확인(idle)은 새로 읽는다
@@ -268,7 +333,8 @@ def _say_to_in(tgt, want, txt, clear, merge, strict=False, T=None, idle=False):
     if idle and _ac_busy_now(tgt, want): mk("일하는 중"); return 409, _IB_WORKING
     if not _send("send-keys", "-t", tgt, "-l", "--", txt): return _sent_fail(tgt)   # 일부만 들어갔을 수 있다 — 비운다
     time.sleep(0.12)
-    if not _send("send-keys", "-t", tgt, "Enter"): return _sent_fail(tgt)
+    _en = _enter(tgt)
+    if _en: return _en
     return 200, b""
 
 # 📍wt_say:4
@@ -292,6 +358,8 @@ def _say_long_in(tgt, want, txt, clear, merge, T=None):
     _md = _input_mode(tgt)
     if _sd is None or _md == "err": return 409, _IB_NOTREADY
     if _md == "bash": return 409, _SHELL_BLOCK
+    _dn = _claude_down(tgt) if _md is None else ""       # 🔌 위 _say_to_in 과 같다
+    if _dn: return 409, (_IB_NOTREADY if _dn == "boot" else _CLAUDE_OFF)
     _lo = _ib_check(tgt, clear)
     (globals().get("_snap_clear") or (lambda: None))()   # 📸 읽기 검사 끝(위 _say_to_in 과 같다)
     mk("선택창·입력줄")
@@ -305,7 +373,8 @@ def _say_long_in(tgt, want, txt, clear, merge, T=None):
     if not _send("paste-buffer", "-p", "-d", "-b", bn, "-t", tgt):
         _send("delete-buffer", "-b", bn); return _sent_fail(tgt)     # 붙이지 못하면 -d 가 안 지운 버퍼도 치운다 · 일부 붙었으면 비운다
     time.sleep(0.25)
-    if not _send("send-keys", "-t", tgt, "Enter"): return _sent_fail(tgt)
+    _en = _enter(tgt)
+    if _en: return _en
     return 200, b'{"ok":1}'
 def _ib_norm(s): return re.sub(r"\s+", "", str(s or ""))
 def _ib_same(row_x, ex):
@@ -434,17 +503,20 @@ def _merge_queued(tgt, txt, long=False, mk=None):
     else:
         if not _send("send-keys", "-t", tgt, "-l", "--", str(txt)): return 409, _MERGE_STUCK
         time.sleep(0.12)
-    if not _send("send-keys", "-t", tgt, "Enter"): return 409, _MERGE_STUCK
+    try: _en = _rc0(tmux("send-keys", "-t", tgt, "Enter"))
+    except subprocess.TimeoutExpired: _en = None
+    except Exception: _en = False
+    if _en is False: return 409, _MERGE_STUCK
     mk("합치기·잇기")
     sent = False
-    for _ in range(20):
+    for _ in range(20 if _en else 80):
         time.sleep(0.15)
         if _rec_after(p, off2, txt): sent = True; break
     if not sent and _input_box(tgt) == []: sent = True               # 기록이 늦어도 입력줄이 비었으면 들어갔다
     mk("합치기·들어감 확인")
     if not sent:
         _bx = _input_box(tgt)
-        return 409, _ib_json({"ok": 0, "err": "stuck" if _bx else "screen",
+        return 409, _ib_json({"ok": 0, "err": "stuck" if _bx else "screen", "unsure": 0 if _bx else 1,
                               "msg": "합친 글이 입력줄에 남았어요 · 터미널 보기에서 확인해 주세요" if _bx else "합친 글이 들어갔는지 확인하지 못했어요 · 다시 보내기 전에 터미널 보기에서 확인해 주세요"})
     texts = _pop_texts(pop)
     return 200, _ib_json({"ok": 1, "merged": len(pop), "text": "\n".join(texts + [str(txt)])})

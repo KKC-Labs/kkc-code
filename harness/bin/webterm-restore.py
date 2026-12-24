@@ -93,11 +93,18 @@ try:
         if _n.strip() and _c.strip(): NONCC[_n.strip()] = _c.strip()
 except Exception:
     NONCC = {}
+def wait_dir(w, cmd):
+    c = str(w.get("cwd") or ""); q = shlex.quote
+    if not c or os.path.isdir(c): return cmd
+    if not c.startswith("/Volumes/"): note("⚠️ %s: 폴더가 없어 홈에서 엶 · %s" % (name_of(w), c)); return cmd
+    note("💾 %s: 외장 디스크가 아직 안 붙음 · 그 창에서 2분까지 기다림 · %s" % (name_of(w), c))
+    return "/bin/zsh -lc %s" % q("d=%s; [ -d \"$d\" ] || echo \"외장 디스크를 기다려요 · $d\"; for i in {1..60}; do [ -d \"$d\" ] && break; sleep 2; done; "
+        "cd \"$d\" 2>/dev/null || echo \"$(date '+%%m-%%d %%H:%%M:%%S') 복원 · ⚠️ \"%s\": 디스크가 안 붙어 홈에서 엶 · $d\" >> %s; exec %s" % (q(c), q(name_of(w)), q(LAYOUT + ".guard.log"), cmd))
 for k, idx in enumerate(idxs):
     if not idx: continue      # 끝내 못 만든 셀(위에 기록)
     w = wins[k]; _nm = name_of(w)
     if _nm in NONCC:      # Claude 셀이 아니다 — 등록된 명령으로 되살리고 sid 로직을 건너뛴다
-        idxs[k] = go(idx, _nm, cwd_of(w), "/bin/zsh -lc %s" % shlex.quote(NONCC[_nm] + "; exec /bin/zsh -l"))
+        idxs[k] = go(idx, _nm, cwd_of(w), wait_dir(w, "/bin/zsh -lc %s" % shlex.quote(NONCC[_nm] + "; exec /bin/zsh -l")))
         continue
     sid = w.get("sid") or ""
     if sid and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", str(sid)): sid = ""
@@ -108,7 +115,7 @@ for k, idx in enumerate(idxs):
     else:
         inner = (CMD_RESUME % (CLAUDE, sid, CLAUDE)) if sid else CMD
         cmd = "/bin/zsh -lc %s" % shlex.quote(inner + "; exec /bin/zsh -l")
-    idxs[k] = go(idx, _nm, cwd_of(w), cmd)
+    idxs[k] = go(idx, _nm, cwd_of(w), wait_dir(w, cmd))
 tm("move-window", "-r")
 tm("select-window", "-t", idxs[0])
 _n = sum(1 for x in idxs if x)

@@ -477,7 +477,14 @@ def main():
         _k = 1
         while os.path.exists(bak): _k += 1; bak = stem + ".bak-curate-" + time.strftime("%Y%m%d-%H%M%S") + "-%d" % _k
         shutil.copy2(path, bak)
-        open(path, "w", encoding="utf-8").write("\n".join(new))
+        _real = os.path.realpath(path); _tp = _real + ".tmp-curate"
+        try:
+            with open(_tp, "w", encoding="utf-8") as fh: fh.write("\n".join(new))
+            shutil.copymode(_real, _tp); os.replace(_tp, _real)
+        except OSError as e:
+            try: os.remove(_tp)
+            except OSError: pass
+            print("   ❌ 못 썼다(%s) — 상태 파일은 그대로 · 백업 %s" % (e, bak.replace(os.path.expanduser("~"), "~"))); return 1
         try:
             for _old in sorted(_g.glob(_g.escape(stem) + ".bak-curate-*"))[:-10]: os.remove(_old)
         except Exception: pass

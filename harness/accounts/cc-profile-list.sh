@@ -3,7 +3,7 @@
 #   ⚠️ 계정 이메일은 GUI 컨텍스트(웹터미널 셸/키센드)에서만 보임 — SSH는 macOS 키체인 못 읽음.
 set -u
 PD="$HOME/.kkc-code/cc-profiles"
-CB="$HOME/.local/bin/claude"; [ -x "$CB" ] || CB="$(command -v claude)"
+CB="${WT_CLAUDE:-}"; [ -x "$CB" ] || CB="$HOME/.local/bin/claude"; [ -x "$CB" ] || CB="$(command -v claude)"
 ACTIVE="$(cat "$PD/active" 2>/dev/null)"
 echo "활성 프로필: ${ACTIVE:-（없음 = 기본 키체인 ~/.claude 사용）}"
 echo "── 등록 프로필 ──"

@@ -3,10 +3,15 @@ import collections, hashlib, json, os, re, subprocess, threading, time
 from wt_base import JOBS, LAYOUT_F, SOCK, TMUX, _ANSI, _PROJDIR
 from wt_sid import _agent_state_load, _sid_for_win, _sid_headless
 
-def _last_rec_ts(path, win=400000):
-    """transcript의 **마지막 완전한 JSON 레코드**의 timestamp. 거대 줄 대비 창을 넓혀가며 찾는다."""
-    try: sz = os.path.getsize(path)
+def _last_rec_ts(path, win=400000, _memo={}):
+    ""
+    try: _st = os.stat(path); sz = _st.st_size
     except Exception: return ""
+    _k = (sz, _st.st_mtime_ns); _h = _memo.get(path)
+    if _h and _h[0] == _k: return _h[1]
+    def _keep(v):
+        if len(_memo) > 5000: _memo.clear()
+        _memo[path] = (_k, v); return v
     while win <= 12000000:
         try:
             with open(path, "rb") as f:
@@ -19,10 +24,10 @@ def _last_rec_ts(path, win=400000):
             try: o = json.loads(ln)
             except Exception: continue
             ts = str(o.get("timestamp") or "")
-            if ts: return ts        # ★timestamp 없는 레코드(file-history-snapshot 등)에서 멈추지 말 것 —
+            if ts: return _keep(ts)        # ★timestamp 없는 레코드(file-history-snapshot 등)에서 멈추지 말 것 —
             continue
         win *= 8
-    return ""
+    return _keep("")
 
 def _fork_ok_dir(d):
     ""

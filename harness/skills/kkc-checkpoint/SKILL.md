@@ -65,9 +65,9 @@ CLAUDE_PROJECT_DIR=<작업 폴더> bash ~/.kkc-code/cc-resume-brief.sh </dev/nul
 
 ## 6단계: 가벼운 정리 두 가지
 - **카운터 가산**(그 세션이 일한 레포가 하나로 분명하고, 그 레포에 ACE `PLAYBOOK.md` 가 있을 때만):
-  `python3 ~/.kkc-code/pb-usage.py <세션 id>` 가 낸 번호 중 **그 레포 PLAYBOOK 에 실제로 있는 항목만** helpful +1(항목당 1 · 카운터 숫자만 고친다).
+  `python3 ~/.kkc-code/pb-usage.py "$CLAUDE_CODE_SESSION_ID"` 가 낸 번호 중 **그 레포 PLAYBOOK 에 실제로 있는 항목만** helpful +1(항목당 1 · 카운터 숫자만 고친다).
   다른 레포 번호가 섞일 수 있다(번호는 레포마다 따로다). 애매하면 `--list` 로 문맥을 보고, 그래도 애매하면 건너뛴다.
-  마치면 `python3 ~/.kkc-code/pb-usage.py <세션 id> --mark` 로 구간을 닫는다(같은 구간을 두 번 세지 않게).
+  마치면 `python3 ~/.kkc-code/pb-usage.py "$CLAUDE_CODE_SESSION_ID" --mark` 로 구간을 닫는다(같은 구간을 두 번 세지 않게).
 - **교훈 후보 한 줄씩**: 이번 구간에 실패 → 교정 · 반복 헤맴 · 사용자 교정이 있었으면 상태 파일의 「📝 교훈 후보」 줄에 한 줄씩만 적는다(무엇이 왜 틀렸나 + 근거). 어디에 넣을지는 정하지 않는다(그건 kkc-reflect 몫).
 
 ## 압축을 바랄 때: 허브에 부탁을 남긴다

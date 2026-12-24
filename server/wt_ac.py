@@ -213,6 +213,7 @@ def _ac_why(nm, row, byname, dup, st):
     if not isinstance(a, dict) or (a.get("name") or "")[:40] != nm[:40]: a = None   # 번호가 밀린 남의 상태 — 아래에서 「훅 상태 모름」
     pre = "부탁 받음 · " if _ac_asked(nm, wid) else ("넘침 · " if a and a.get("over") else "")
     if not pre:
+        if a and row and a.get("sid") and row.get("sid") and str(a["sid"])[:8] != row["sid"]: return "대화가 서로 다름(다시 확인)"
         if not row or not row.get("ctx") or not row.get("ctxlim") or row["ctx"] < row["ctxlim"]: return "문턱 아래"
         if not _ac_marker(row.get("sid") or ""): return "경보 훅 표식 없음(정리 지시 전)"
     if a is None: return pre + "훅 상태 모름"
@@ -387,7 +388,8 @@ def _ac_run(wid, nm):
         except Exception: code, _b = 500, b""
         if code == 409 and b'"err": "working"' in (_b or b""):
             soft = "skip"; res = ("fail", "셀이 그사이 일을 시작해 안 침(횟수 그대로)"); return
-        if code != 200: res = ("fail", "/compact 못 넣음(%s)" % code); return
+        if code != 200 and b'"unsure": 1' not in (_b or b""):
+            res = ("fail", "/compact 못 넣음(%s)" % code); return
         for _ in range(4):
             time.sleep(0.75)
             if _ac_enqueued(p, off):

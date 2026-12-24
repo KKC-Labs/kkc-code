@@ -41,7 +41,7 @@ def main():
         newoff = f.tell()
     try:
         tmp = cache + ".tmp"
-        open(tmp, "w").write(json.dumps({"off": newoff, "metric": metric}))
+        with open(tmp, "w") as fh: fh.write(json.dumps({"off": newoff, "metric": metric}))
         os.replace(tmp, cache)
     except Exception: pass
     print("%d %d" % (metric, reset))

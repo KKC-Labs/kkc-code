@@ -3,7 +3,7 @@
 「# 📍wt_models:1」 표식은 서버에서 이 조각이 있던 자리를 가리킨다. 표식 줄을 지우거나 번호를 바꾸지 않는다.
 """
 import json, os, re, subprocess, threading, time
-from wt_base import HOME, LAYOUT_F, SOCK, TMUX
+from wt_base import HOME, LAYOUT_F, SESS, SOCK, TMUX
 from wt_sid import _best_win_sid, _pane_start_ts, _sid_headless, _sids_in_use
 
 # 📍wt_models:1
@@ -244,7 +244,16 @@ def _cell_models():
         lay = json.load(open(LAYOUT_F))
     except Exception:
         lay = []
+    _LIVEW = {}
+    try:
+        _lr = subprocess.run([TMUX, "-L", SOCK, "list-windows", "-t", SESS, "-F", "#{window_index}\t#{window_name}"], capture_output=True, text=True, timeout=4)
+        if _lr.returncode == 0: _LIVEW = dict(l.split("\t", 1) for l in (_lr.stdout or "").splitlines() if re.match(r"\d+\t", l))
+    except Exception: pass
     for w in (lay if isinstance(lay, list) else []):
+        if _LIVEW and _LIVEW.get(str(w.get("i"))) != str(w.get("n") or ""):
+            _own = [i for i, n in _LIVEW.items() if n == str(w.get("n") or "")]
+            if len(_own) != 1: continue
+            w = dict(w, i=_own[0])
         sid = ""
         _wi = str(w.get("i") or "")
         try: sid = _best_win_sid(_wi, w.get("n") or "", w.get("cwd") or "", t0=_PANE_START.get(_wi) or 0,

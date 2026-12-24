@@ -9,7 +9,7 @@
      - PLAYBOOK 파일 자체를 읽은 도구 결과
    남는 것 = 문장 안에서 "PB-050에 따라…"처럼 참조한 것 = 실제 사용 신호.
 사용:
-  python3 pb-usage.py                      # 현재 세션(CLAUDE_SESSION_ID 또는 최근 수정본) 자동
+  python3 pb-usage.py                      # 이 세션(CLAUDE_CODE_SESSION_ID) · 번호를 모르면 최근 수정본(보기만 · --mark 는 거절)
   python3 pb-usage.py <sid|jsonl경로>
   python3 pb-usage.py <sid> --list         # 언급된 문맥도 함께 출력
   python3 pb-usage.py <sid> --mark         # 가산을 마친 뒤 구간을 닫는다(다음 집계는 그 뒤부터)
@@ -54,7 +54,7 @@ def save_mark(sid, ts):
     m = load_marks(); m[sid] = ts
     try:
         tmp = MARKS + ".tmp"
-        json.dump(m, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        with open(tmp, "w", encoding="utf-8") as fh: json.dump(m, fh, ensure_ascii=False, indent=1)
         os.replace(tmp, MARKS)
         return True
     except Exception:
@@ -84,18 +84,20 @@ def valid_ids():
 
 
 def find_transcript(arg):
+    ""
     if arg and os.path.isfile(arg):
-        return arg
-    sid = arg or os.environ.get("CLAUDE_SESSION_ID", "")
+        return arg, False
+    sid = arg or os.environ.get("CLAUDE_CODE_SESSION_ID", "") or os.environ.get("CLAUDE_SESSION_ID", "")
     if sid:
         hit = glob.glob(os.path.join(PROJ, "*", sid + "*.jsonl"))
         if hit:
-            return hit[0]
-    # 폴백: 가장 최근 수정된 transcript
+            return hit[0], False
+        if arg:
+            return "", False      # 번호를 줬는데 없으면 남의 기록으로 넘어가지 않는다
     all_j = glob.glob(os.path.join(PROJ, "*", "*.jsonl"))
     if not all_j:
-        return ""
-    return max(all_j, key=os.path.getmtime)
+        return "", False
+    return max(all_j, key=os.path.getmtime), True
 
 
 def texts_of(obj):
@@ -124,9 +126,13 @@ def texts_of(obj):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     show = "--list" in sys.argv
-    f = find_transcript(args[0] if args else "")
+    f, guessed = find_transcript(args[0] if args else "")
     if not f:
         print("transcript 못 찾음"); return 1
+    if guessed:
+        print("⚠️ 세션 번호를 몰라 가장 최근에 바뀐 기록을 읽는다 — 다른 셀 것일 수 있다: %s" % os.path.basename(f)[:8])
+        if "--mark" in sys.argv:
+            print("⛔ 짐작한 기록에는 구간을 닫지 않는다(남의 셀 집계가 빠진다) — 세션 번호를 붙여 다시: pb-usage.py <sid> --mark"); return 2
 
     VALID = valid_ids()
     sid = os.path.basename(f)[:-6]

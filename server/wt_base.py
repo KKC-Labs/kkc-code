@@ -37,3 +37,20 @@ def _cookie_from(headers):
         part = part.strip()
         if part.startswith(COOKIE_NAME + "="): return part[len(COOKIE_NAME) + 1:]
     return ""
+
+def _put_file(p, text):
+    ""
+    import threading
+    t = "%s.tmp.%d.%d" % (p, os.getpid(), threading.get_ident())   # 두 요청이 같은 임시 파일을 쓰지 않게
+    try:
+        try: m = os.stat(p).st_mode & 0o777
+        except OSError: m = None
+        fd = os.open(t, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666 if m is None else m)
+        with os.fdopen(fd, "wb") as f:
+            f.write(text.encode("utf-8")); f.flush(); os.fsync(f.fileno())
+        if m is not None: os.chmod(t, m)
+        os.replace(t, p); return True
+    except Exception:
+        try: os.remove(t)
+        except OSError: pass
+        return False

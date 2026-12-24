@@ -235,20 +235,22 @@ def _base_load(org):
         bc = float(j.get("base_cents")); ba = float(j.get("base_at")); tc = float(j.get("total_cents") or 0); ex = float(j.get("expires_at") or 0)
         if not all(math.isfinite(x) for x in (bc, ba, tc, ex)) or bc < 0 or ba <= 0: return None
         return {"base_cents": bc, "base_at": ba, "total_cents": max(tc, bc), "expires_at": ex, "org": org, "org_name": str(j.get("org_name") or "")[:80],
-                "rolled": int(j.get("rolled") or 0)}
+                "rolled": int(j.get("rolled") or 0), "day": int(j.get("day") or 0) or _month_day(ex)}
     except Exception: return None
 
-def _base_save(org, base_cents, base_at, total_cents, expires_at, org_name="", rolled=0):
+def _base_save(org, base_cents, base_at, total_cents, expires_at, org_name="", rolled=0, day=0):
     if not _ORG_RE.fullmatch(org or ""): return False
     return _jsave(_base_path(org), {"base_cents": round(base_cents, 2), "base_at": int(base_at), "total_cents": round(total_cents, 2), "expires_at": int(expires_at),
-                                    "org": org, "org_name": org_name or "", "rolled": int(rolled or 0)})
+                                    "org": org, "org_name": org_name or "", "rolled": int(rolled or 0), "day": int(day or _month_day(expires_at))})
 
-def _add_month(ts):
-    """같은 날 · 같은 시각의 다음 달(31일 → 그 달 끝날)."""
+def _month_day(ts): return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).day if ts else 0
+
+def _add_month(ts, day=0):
+    ""
     d = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc)
     y, m = (d.year + (1 if d.month == 12 else 0)), (1 if d.month == 12 else d.month + 1)
     import calendar as _cal
-    return d.replace(year=y, month=m, day=min(d.day, _cal.monthrange(y, m)[1])).timestamp()
+    return d.replace(year=y, month=m, day=min(day or d.day, _cal.monthrange(y, m)[1])).timestamp()
 
 def _roll(base, now):
     """끝나는 날(만료 · 초기화)이 지났으면 새 달 전체 금액으로 넘긴다 → (기준, 넘겼나). 크레딧은 달마다 새로 들어오고 남은 것은 넘어가지 않는다(공식 안내).
@@ -256,12 +258,12 @@ def _roll(base, now):
     if not base or not base["expires_at"] or now < base["expires_at"] or base["total_cents"] <= 0: return base, False
     b = dict(base); n = 0
     while b["expires_at"] <= now and n < 24:
-        b["base_cents"] = b["total_cents"]; b["base_at"] = b["expires_at"]; b["expires_at"] = _add_month(b["expires_at"]); n += 1
+        b["base_cents"] = b["total_cents"]; b["base_at"] = b["expires_at"]; b["expires_at"] = _add_month(b["expires_at"], b.get("day") or 0); n += 1
     b["rolled"] = int(now)
     with _SET_LOCK:
         cur = _base_load(base["org"])
         if cur and cur["base_at"] == base["base_at"]:
-            _base_save(b["org"], b["base_cents"], b["base_at"], b["total_cents"], b["expires_at"], b["org_name"], b["rolled"])
+            _base_save(b["org"], b["base_cents"], b["base_at"], b["total_cents"], b["expires_at"], b["org_name"], b["rolled"], b.get("day") or 0)
     return b, True
 
 def _measure_one(profile, info):
@@ -435,7 +437,7 @@ def _credit_set(dollars, exp=None, org="", total=None):
         if same: ex = oex
         tc = max(float(old.get("total_cents") or 0), v * 100) if (same and old) else v * 100   # 끝나는 날이 바뀌면(새 달) 전체도 새로
         if tv is not None: tc = max(tv * 100, v * 100)
-        if not _base_save(org, v * 100, (int(now) // 60) * 60, tc, ex, known.get(org) or old.get("org_name") or ""): return {"ok": False, "error": "저장하지 못했어요"}
+        if not _base_save(org, v * 100, (int(now) // 60) * 60, tc, ex, known.get(org) or old.get("org_name") or "", day=(old.get("day") or 0) if same else 0): return {"ok": False, "error": "저장하지 못했어요"}
     _credit_forget()
     return {"ok": True}
 

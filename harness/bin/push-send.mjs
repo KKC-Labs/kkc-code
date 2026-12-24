@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, appendFileSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, appendFileSync, statSync, openSync, fsyncSync, closeSync, renameSync, unlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 const DIR = dirname(fileURLToPath(import.meta.url));
@@ -36,6 +36,15 @@ function log(rec) {
     appendFileSync(LOG, JSON.stringify(Object.assign({ ts: Date.now() }, rec)) + "\n");
   } catch {}
 }
+function put(f, text) {
+  const t = `${f}.tmp.${process.pid}`; let m = 0o600;
+  try { m = statSync(f).mode & 0o777; } catch {}
+  try {
+    const fd = openSync(t, "w", m);
+    try { writeFileSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
+    renameSync(t, f); return true;
+  } catch { try { unlinkSync(t); } catch {} return false; }
+}
 const kind = kindOf(p);
 const allow = KINDS.has(kind) || TAGS.has(String(p.tag || ""));
 const rec = { kind: kind || "?", tag: String(p.tag || "").slice(0, 40), title: String(p.title).slice(0, 80), mask: MASKED };
@@ -55,14 +64,15 @@ const webpush = (await import("web-push")).default;   // 막는 길은 모듈 �
 const VAPID = JSON.parse(readFileSync(join(DIR, "secrets", "vapid.json"), "utf8"));
 webpush.setVapidDetails(process.env.KKC_VAPID_SUBJECT || "mailto:webpush@localhost", VAPID.publicKey, VAPID.privateKey);   // 공개판: 연락처는 설정으로(푸시 서비스가 문제 있을 때 연락할 곳)
 const body = JSON.stringify(p);
+const readSubs = () => { const v = JSON.parse(readFileSync(SUBS, "utf8")); if (!Array.isArray(v)) throw new Error("not a list"); return v; };
 let subs = [];
-try { subs = JSON.parse(readFileSync(SUBS, "utf8")); } catch {}
-const alive = []; let sent = 0, dead = 0;
+try { subs = readSubs(); } catch (e) { if (e?.code !== "ENOENT") rec.subs = "unreadable"; }   // 못 읽은 것과 「아직 없음」을 기록에서 가른다
+const gone = new Set(); let sent = 0, dead = 0;
 await Promise.allSettled(subs.map(async (s) => {
-  try { await webpush.sendNotification(s.sub, body, { TTL: 3600, urgency: "high" }); alive.push(s); sent++; }
-  catch (e) { if (e.statusCode === 410 || e.statusCode === 404) dead++; else alive.push(s); }
+  try { await webpush.sendNotification(s.sub, body, { TTL: 3600, urgency: "high" }); sent++; }
+  catch (e) { if (e.statusCode === 410 || e.statusCode === 404) { dead++; gone.add(s?.sub?.endpoint); } }
 }));
-try { writeFileSync(SUBS, JSON.stringify(alive)); } catch {}
-try { writeFileSync(join(DIR, "last-send.json"), JSON.stringify({ ts: Date.now(), sent, dead, total: subs.length })); } catch {}
+if (gone.size) try { put(SUBS, JSON.stringify(readSubs().filter((s) => !gone.has(s?.sub?.endpoint)))); } catch {}
+put(join(DIR, "last-send.json"), JSON.stringify({ ts: Date.now(), sent, dead, total: subs.length }));
 log(Object.assign(rec, { res: "sent", sent, dead, total: subs.length }));
 process.stdout.write(JSON.stringify({ sent, dead, total: subs.length }));

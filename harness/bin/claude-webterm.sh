@@ -1,7 +1,7 @@
 #!/bin/bash
 set -u
 export HOME="${HOME:-$(/usr/bin/dscl . -read "/Users/$(/usr/bin/id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}')}"   # 공개판: launchd 가 준 홈(없으면 계정 정보에서)
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/opt/homebrew/opt/node/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/opt/homebrew/opt/node/bin:/usr/bin:/bin:/usr/sbin:/sbin${PATH:+:$PATH}"
 export LANG="en_US.UTF-8"
 export TERM="xterm-256color"
 export WEBTERM_NOTIFY=1   # scopes the claude Stop-hook telegram notify to web-terminal sessions only
@@ -16,8 +16,7 @@ fi
 
 TMUX_BIN="${WT_TMUX:-/opt/homebrew/bin/tmux}"
 TTYD_BIN="${WT_TTYD_BIN:-/opt/homebrew/bin/ttyd}"
-# managed self-updatable install (NOT the root-owned /usr/local/bin npm one that can't auto-update)
-CLAUDE_BIN="$HOME/.local/bin/claude"; [ -x "$CLAUDE_BIN" ] || CLAUDE_BIN="$(command -v claude)"
+CLAUDE_BIN="${WT_CLAUDE:-}"; [ -x "$CLAUDE_BIN" ] || CLAUDE_BIN="$HOME/.local/bin/claude"; [ -x "$CLAUDE_BIN" ] || CLAUDE_BIN="$(command -v claude)"
 
 SESSION="claude"
 SOCK="claude-web"
@@ -33,8 +32,8 @@ _perm="$(tr -d ' \t\r\n' < "$HOME/.kkc-code/claude-perm" 2>/dev/null)"   # 공�
 _pa=""; case "$_perm" in acceptEdits|auto|bypassPermissions|manual|dontAsk|plan) _pa=" --permission-mode $_perm";; esac   # bash 3.2 · set -u — 빈 배열을 펼치면 죽는다(글자로)
 CLAUDE_CMD="'$CLAUDE_BIN'$_pa"   # 공개판: 첫 창도 보통 권한 모드(고른 모드가 있으면 그것)
 
-for b in "$TMUX_BIN" "$TTYD_BIN" "$CLAUDE_BIN"; do
-  if [ ! -x "$b" ]; then echo "[webterm] $(date '+%F %T') missing $b; sleep 30" >&2; sleep 30; exit 1; fi
+for b in "tmux:$TMUX_BIN" "ttyd:$TTYD_BIN" "claude:$CLAUDE_BIN"; do
+  if [ ! -x "${b#*:}" ]; then echo "[webterm] $(date '+%F %T') missing ${b%%:*}(${b#*:}); sleep 30" >&2; sleep 30; exit 1; fi
 done
 
 cd "$WORKDIR" 2>/dev/null || cd "$HOME"
@@ -49,17 +48,18 @@ if ! "$TMUX_BIN" -L "$SOCK" has-session -t "$SESSION" 2>/dev/null && [ -s "$SUP/
   fi
 fi
 if ! "$TMUX_BIN" -L "$SOCK" has-session -t "$SESSION" 2>/dev/null; then
-  "$TMUX_BIN" -L "$SOCK" new-session -d -s "$SESSION" -n cc -c "$WORKDIR" -x 220 -y 50
+  _sh="${SHELL:-}"; case "${_sh##*/}" in zsh|bash|fish) [ -x "$_sh" ] || _sh=/bin/zsh ;; *) _sh=/bin/zsh ;; esac
+  _w0="$("$TMUX_BIN" -L "$SOCK" new-session -d -P -F '#{window_id}' -s "$SESSION" -n cc -c "$WORKDIR" -x 220 -y 50 "$_sh" -lic "clear; $CLAUDE_CMD; exec '$_sh' -l")"
   "$TMUX_BIN" -L "$SOCK" new-window  -t "${SESSION}:" -n shell -c "$WORKDIR"
-  "$TMUX_BIN" -L "$SOCK" select-window -t "${SESSION}:0"
+  [ -n "$_w0" ] && "$TMUX_BIN" -L "$SOCK" select-window -t "$_w0"
   [ -f "$CONF" ] && "$TMUX_BIN" -L "$SOCK" source-file "$CONF"
   "$TMUX_BIN" -L "$SOCK" set -g status-left "#[bg=colour90,fg=white,bold] $LABEL #[default] "
-  "$TMUX_BIN" -L "$SOCK" send-keys -t "${SESSION}:0" "clear; $CLAUDE_CMD" C-m
   "$TMUX_BIN" -L "$SOCK" move-window -r   # 창 인덱스 1부터로 재번호
 fi
 
 # 훅 발화 보장: tmux 서버 글로벌 env에 WEBTERM_NOTIFY 주입 → 이미 떠있는 서버에서 새 창을 만들어도 상속(세션 생성 경로 무관). 서버 존재 후라 항상 실행됨.
 "$TMUX_BIN" -L "$SOCK" set-environment -g WEBTERM_NOTIFY 1 2>/dev/null || true
+if [ -n "${WT_CLAUDE:-}" ]; then "$TMUX_BIN" -L "$SOCK" set-environment -g WT_CLAUDE "$WT_CLAUDE" 2>/dev/null || true; fi
 if [ -n "${WT_PASTE_DIR:-}" ]; then "$TMUX_BIN" -L "$SOCK" set-environment -g WT_PASTE_DIR "$WT_PASTE_DIR" 2>/dev/null || true; fi
 
 TTYD_SOCK="$SUP/webterm-ttyd.sock"

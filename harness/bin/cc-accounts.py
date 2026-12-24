@@ -13,7 +13,7 @@ PROF = os.path.join(HOME, ".kkc-code", "cc-profiles")
 ARCH = os.path.join(HOME, ".kkc-code", "cc-profiles-archived.txt")
 PINMAP = os.path.join(PROF, "cc-cell-profiles.map")
 ACTIVE = os.path.join(PROF, "active")
-CB = os.path.join(HOME, ".local/bin/claude")
+CB = os.environ.get("WT_CLAUDE") or os.path.join(HOME, ".local/bin/claude")
 TM = "/opt/homebrew/bin/tmux"
 FIX = "--fix" in sys.argv
 

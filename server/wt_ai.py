@@ -110,6 +110,7 @@ def _ai_codex_use(d):
                 n += 1; sz = os.path.getsize(f); fh.seek(max(0, sz - 400000)); buf = fh.read()
         except Exception: continue
         for ln in reversed(buf.split(b"\n")):
+            if b'"response_item"' in ln[:200]: continue
             if b"usage limit" in ln and b"try again at" in ln and not out.get("until"):
                 from wt_bulk import _relay_codex_again
                 t = _relay_codex_again(ln)

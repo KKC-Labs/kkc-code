@@ -6,11 +6,35 @@ ME_SID=os.environ.get("ME_SID") or os.environ.get("CLAUDE_CODE_SESSION_ID","")
 SELF=int(os.environ.get("SELF_WIN","2"))
 SOCKN=os.environ.get("KKC_TMUX_SOCK") or "claude-web"      # 시험이 격리 소켓으로 돌릴 수 있게(평소엔 안 준다)
 def tm(*a): return subprocess.run([TM,"-L",SOCKN,*a],capture_output=True,text=True,timeout=15).stdout
-def cap(w,s=None): return tm(*(["capture-pane","-p"]+(["-S",str(s)] if s else [])+["-t","claude:"+w]))
+def cap(w,s=None,e=False): return tm(*(["capture-pane","-p"]+(["-e"] if e else [])+(["-S",str(s)] if s else [])+["-t","claude:"+w]))
+_CSI=re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])")
+def plain(c): return _CSI.sub("",c)
 def busy(c): return ("esc to interrupt" in c) or ("Claude's current work" in c)
+def typed(raw):
+    ""
+    cells=[]; dim=inv=False; i=0
+    while i<len(raw):
+        m=_CSI.match(raw,i)
+        if m:
+            if m.group(2)=="m":
+                ps=m.group(1).split(";") if m.group(1) else ["0"]; k=0
+                while k<len(ps):
+                    p=ps[k] or "0"
+                    if p in ("38","48","58") and k+1<len(ps): k+=3 if ps[k+1]=="5" else (5 if ps[k+1]=="2" else 1); continue      # 색 지정 뒤 숫자 — 그 안의 2 · 7 을 옅음 · 반전으로 읽지 않게
+                    if p=="0": dim=inv=False
+                    elif p=="2": dim=True
+                    elif p=="22": dim=False
+                    elif p=="7": inv=True
+                    elif p=="27": inv=False
+                    k+=1
+            i=m.end(); continue
+        if raw[i]!="\x1b": cells.append((raw[i],dim,inv))
+        i+=1
+    return "".join(ch for j,(ch,d,v) in enumerate(cells) if not d and not (v and j+1<len(cells) and cells[j+1][1]))
 def inbox(c):
-    L=c.splitlines(); r=[i for i,l in enumerate(L) if l.strip().count("─")>=20]
-    return "" if len(r)<2 else "\n".join(L[r[-2]+1:r[-1]]).strip().lstrip("❯").strip()
+    ""
+    L=c.splitlines(); r=[i for i,l in enumerate(L) if plain(l).strip().count("─")>=20]
+    return "" if len(r)<2 else "\n".join(typed(l) for l in L[r[-2]+1:r[-1]]).strip().lstrip("❯").strip()
 def pdir(cwd):
     k=re.sub(r"[^A-Za-z0-9]","-",cwd.lstrip("/")); return os.path.join(HOME,".claude","projects","-"+k if k else "-")
 def _own(line,s):
@@ -80,8 +104,8 @@ for l in WL:
     try:
         wid,w,_rest=l.split("|",2); name,pp,cwd=_rest.rsplit("|",2)      # 이름에 「|」가 있어도 양 끝에서 자른다
     except ValueError: continue
-    c=cap(w)
-    if busy(c): rows.append([w,name,"작업중(제외)",None]); continue
+    c=cap(w,e=True)
+    if busy(plain(c)): rows.append([w,name,"작업중(제외)",None]); continue
     d=pdir(cwd)
     pool=[os.path.join(d,x) for x in (os.listdir(d) if os.path.isdir(d) else []) if x.endswith(".jsonl")]
     pool=[f for f in pool if os.path.basename(f)[:-6]!=ME_SID]      # ★내 트랜스크립트 제외

@@ -9,7 +9,7 @@ if [ -e "$PD/$L" ]; then
   if [ -e "$PD/$L/.claude.json" ] || [ -e "$PD/$L/settings.json" ] || [ -e "$PD/$L.json" ]; then echo "이미 있음: $L"; exit 1; fi
   echo "끝나지 않은 앞 시도의 빈 폴더 — 이어서 씁니다: $L"
 fi
-CB="$HOME/.local/bin/claude"; [ -x "$CB" ] || CB="$(command -v claude)"
+CB="${WT_CLAUDE:-}"; [ -x "$CB" ] || CB="$HOME/.local/bin/claude"; [ -x "$CB" ] || CB="$(command -v claude)"
 mkdir -p "$PD/$L"
 # resume 히스토리 공유(계정 바꿔도 대화 유지)
 for s in projects todos shell-snapshots; do [ -e "$PD/$L/$s" ] || ln -s "$HOME/.claude/$s" "$PD/$L/$s"; done
@@ -20,9 +20,10 @@ echo "'$L' 계정 로그인 — 뜨는 URL을 브라우저에서 '그 계정'으
 env -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR="$PD/$L" "$CB" auth login || { echo "로그인 실패/취소"; exit 1; }
 # 온보딩완료 + bypass기본 + hooks(보안·알림) 이식 → 첫실행 프롬프트 없이 바로 사용
 SEED_PERM=0   # 공개판: 권한 · 폴더 신뢰는 사용자가 셀에서 직접 정한다
-PROF_DIR="$PD/$L" SEED_PERM="$SEED_PERM" python3 - <<"PYSEED"
+SEED_KO=0
+PROF_DIR="$PD/$L" SEED_PERM="$SEED_PERM" SEED_KO="$SEED_KO" python3 - <<"PYSEED"
 import json,os
-HOME=os.path.expanduser("~"); d=os.environ["PROF_DIR"]; PERM=os.environ.get("SEED_PERM")=="1"
+HOME=os.path.expanduser("~"); d=os.environ["PROF_DIR"]; PERM=os.environ.get("SEED_PERM")=="1"; KO=os.environ.get("SEED_KO","1")=="1"
 # ★기본 계정(~/.claude.json)을 통째로 복사하지 않는다 — 그 계정 캐시(모델 목록·조직 기본값 등)가 새 계정에 섞여 계정 중복·표시 오염이 났다
 #   (서버 _seed_profile_config 의 NEVER 와 같은 규칙 · 10-07). 로그인이 만든 그 프로필 자신의 것에 플래그만 세운다.
 try:
@@ -44,8 +45,9 @@ try:
     except Exception: pass
     b["theme"]="dark"
     if PERM: b["skipDangerousModePermissionPrompt"]=True
-    b["disableRemoteControl"]=True; b["remoteControlAtStartup"]=False; b.setdefault("language","한국어")
-    for _k in ("idleCompaction","autoCompactEnabled"): b[_k]=False   # 💤 유휴 · 자동 압축 끔(12-09 · 허브 시드 · 부팅 치유와 같게) — 아래에서 그 프로필에 있던 값은 지킨다
+    b["disableRemoteControl"]=True; b["remoteControlAtStartup"]=False
+    if KO: b.setdefault("language","한국어")
+    for _k in ("idleCompaction","autoCompactEnabled") if KO else (): b[_k]=False   # 💤 유휴 · 자동 압축 끔(12-09 · 허브 시드 · 부팅 치유와 같게) — 아래에서 그 프로필에 있던 값은 지킨다
     b.setdefault("cleanupPeriodDays",365)   # 🗄 대화 기록 보존 365일(허브 시드 wt_acct · 부팅 치유와 같게) — 빠지면 이 프로필이 공용 기록의 30일 넘은 대화를 지운다
     try:
         _o=json.load(open(d+"/settings.json"))

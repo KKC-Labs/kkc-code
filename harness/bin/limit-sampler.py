@@ -101,7 +101,7 @@ def save_state(s):
     try:
         os.makedirs(WSDIR, exist_ok=True)
         tmp = STATE + ".tmp"
-        open(tmp, "w", encoding="utf-8").write(json.dumps(s, ensure_ascii=False))
+        with open(tmp, "w", encoding="utf-8") as fh: fh.write(json.dumps(s, ensure_ascii=False))
         os.replace(tmp, STATE)
     except Exception:
         pass
@@ -381,7 +381,7 @@ def switch_ready():
            "cells": cells}
     try:
         tmp = _SR_OUT + ".tmp"
-        io.open(tmp, "w", encoding="utf-8").write(json.dumps(doc, ensure_ascii=False, indent=1))
+        with io.open(tmp, "w", encoding="utf-8") as fh: fh.write(json.dumps(doc, ensure_ascii=False, indent=1))
         os.replace(tmp, _SR_OUT)
     except Exception:
         pass

@@ -1,10 +1,10 @@
 // Claude Code PreToolUse guard — BLOCKS a tiny set of catastrophic shell commands (bypass mode has no
-// permission prompt). Fail-OPEN: any error / non-Bash / no match -> exit 0 (allow). Only web-terminal cells.
+// permission prompt). Fail-OPEN: any error / no shell command (Bash · Monitor) / no match -> exit 0 (allow). Only web-terminal cells.
 // On block: exit 2 (Claude Code blocks the tool + shows stderr) + best-effort urgent push to the phone.
 // Conservative by design — only patterns with ZERO legit use; everything else passes untouched.
 if (!process.env.WEBTERM_NOTIFY) process.exit(0);
 if (process.env.WEBTERM_GUARD_OFF) process.exit(0);   // 비상 우회(오탐 시 환경변수로 가드 끔)
-const fs = require('fs');
+const fs = require('fs'), path = require('path');
 let d = {}; try { d = JSON.parse(fs.readFileSync(0, 'utf8')); } catch (e) { process.exit(0); }
 const tool = d.tool_name || '';
 const ti = d.tool_input || {};
@@ -47,18 +47,74 @@ function egoWipeReason(c) {
   }
   return null;
 }
+var TEXTV = /^(?:e?grep|fgrep|rg|ag|ack|echo|printf|cat|head|tail|wc|less|sort|uniq|cut|tr|cell-send)$/;
+// s = 한 단계 {bare: 따옴표 속을 비운 글, sub: 작은따옴표 밖에 명령 치환이 있나}
+function textOnly(s) {
+  if (s.sub) return false;
+  var w = s.bare.replace(/^\s*(?:[({!]\s*|(?:if|then|do|else|elif|while|until|time)\s+)*/, '').replace(/^(?:[A-Za-z_]\w*=\S*\s+)+/, '');
+  var m = /^(?:[^\s']*\/)?([\w.-]+)(?=\s|$)/.exec(w), r, re = />>?\s*(&?[^\s|;&>]*)/g;
+  if (!m) return false;
+  if (!TEXTV.test(m[1]) && !(m[1] === 'git' && /^\S+(?:\s+-[Cc]\s+\S+)*\s+(?:commit|log|grep|show|tag|diff)\b/.test(w))
+    && !(m[1] === 'gh' && /^\S+\s+(?:issue|pr|release|search)\b/.test(w))) return false;
+  while ((r = re.exec(w))) if (!/^(?:&\d|\/dev\/null|\S*\.(?:md|txt|log|jsonl?|csv|tsv|html?))$/.test(r[1])) return false;
+  return true;
+}
+function blankText(c) {
+  // 남은 heredoc 은 셸 · 인터프리터로 가는 코드다. 따옴표 짝을 믿을 수 없다
+  if (!/["']/.test(c) || /<</.test(c)) return c;
+  var out = '', st = [], cur = { raw: '', bare: '', sub: false }, q = null, i = 0;
+  function add(t, inQ) { cur.raw += t; if (!inQ) cur.bare += t; }
+  function next() { st.push(cur); cur = { raw: '', bare: '', sub: false }; }
+  function flush(sep) {
+    next();
+    var k = st.length;
+    // 뒤에서부터: 파이프 끝까지 글만 다룰 때만
+    while (k > 0 && textOnly(st[k - 1])) k--;
+    for (var j = 0; j < st.length; j++) out += (j ? '|' : '') + (j >= k ? st[j].bare : st[j].raw);
+    out += sep; st = [];
+  }
+  for (; i < c.length; i++) {
+    var ch = c[i], nx = c[i + 1];
+    if (q !== "'" && (ch === '`' || ((ch === '$' || ch === '<' || ch === '>') && nx === '('))) cur.sub = true;
+    if (ch === '\\' && q !== "'" && nx !== undefined) { add(ch + nx, !!q); i++; continue; }
+    if (q) { if (ch === q) { q = null; add(ch); } else add(ch, true); continue; }
+    if (ch === '"' || ch === "'") { q = ch; add(ch); continue; }
+    // 주석 속 따옴표가 다음 줄을 삼키지 않게
+    if (ch === '#' && (i === 0 || /\s/.test(c[i - 1]))) { while (i + 1 < c.length && c[i + 1] !== '\n') i++; continue; }
+    if (ch === '\n' || ch === ';') { flush(ch); continue; }
+    if ((ch === '&' || ch === '|') && nx === ch) { flush(ch + ch); i++; continue; }
+    if (ch === '&' && nx !== '>' && c[i - 1] !== '>') { flush('&'); continue; }
+    if (ch === '|') { next(); continue; }
+    add(ch);
+  }
+  // 따옴표 짝이 안 맞는다. 잘못 나눴을 수 있으니 원문으로
+  if (q) return c;
+  flush('');
+  return out;
+}
+function unquote(s) {
+  return s.replace(/\\?["']/g, function (m, at) {
+    var a = s[at - 1], b = s[at + m.length];
+    return a && b && !/[\s,()\[{:=]/.test(a) && !/[\s,()\]}:]/.test(b) ? '' : ' ';
+  });
+}
 function dangerReason(c) {
   try {
     var ego = egoWipeReason(c);   // heredoc 을 걷기 전 원문에서
     if (ego) return ego;
     c = noHeredocData(c);
-    // rm with BOTH recursive+force targeting a root-ish path (/, ~, $HOME, /*) — not specific subpaths
+    // 메모리 색인 규칙은 보내는 곳(> · tee · cp)을 보므로 원문으로
+    var whole = c;
+    c = blankText(c);
+    var ROOTISH = '(?:\\/|~\\/?|\\$\\{?HOME\\}?\\/?' + (/^\/[\w.\/-]{3,}$/.test(process.env.HOME || '') ? '|' + process.env.HOME.replace(/\/+$/, '').replace(/[.\/-]/g, '\\$&') + '\\/?' : '') + ')';
+    var ROOTRM = new RegExp('\\s' + ROOTISH + '(?:\\*|\\.\\*)?(?=[\\s)`]|$)');
     var segs = c.match(/\brm\b[^|;&\n]*/g);
     if (segs) for (var i = 0; i < segs.length; i++) {
-      var s = segs[i].replace(/["']/g, ' ');   // 따옴표 제거: rm -rf "/" / '$HOME' 우회 차단
+      // 따옴표 제거: rm -rf "/" / '$HOME' 우회 차단
+      var s = unquote(segs[i]);
       var rec = /(?:\s-\w*r|\s--recursive\b)/.test(s), force = /(?:\s-\w*f|\s--force\b)/.test(s);   // 단축 -rf + 롱플래그
       if (rec && force) {
-        if (/\s(\/|~|\$HOME|\/\*|~\/?)(\s|$)/.test(s + ' ')) return 'rm -rf 루트/홈 삭제';
+        if (ROOTRM.test(s + ' ')) return 'rm -rf 루트/홈 삭제';
         if (/\s\.git(\/\*)?(\s|$)/.test(s + ' ')) return 'rm -rf .git (저장소 이력 삭제)';
       }
     }
@@ -74,15 +130,20 @@ function dangerReason(c) {
     if (/(?:^|[\s;&|(`])(?:\S*\/)?(?:curl|wget)(?=\s)[^\n]*?(?<!\|)\|(?!\|)\s*(?:(?:\S*\/)?(?:sudo|doas|xargs|env|nohup|exec|command|time)(?:\s+(?:-[\w-]+(?:=\S*)?(?:\s+[^\s|;&()-]\S*)?|[A-Za-z_]\w*=\S*))*\s+)*(?:\S*\/)?(?:sh|bash|zsh|dash|ksh)(?=$|[\s;&|)])/m.test(c)) return '원격 스크립트 파이프 실행(curl|sh)';
     if (/\beval\b[^\n]*\$\(\s*(?:curl|wget)\b/.test(c)) return 'eval 원격 실행';
     if (/\bbase64\b[^\n|]*(?:-d|--decode)[^\n]*\|[^\n]*\b(?:sh|bash|zsh)\b/.test(c)) return 'base64 디코드 파이프 실행';
-    if (/\bfind\b[^\n]*\s(?:\$HOME|~\/?|\/\*|\/)(?=\s|$)[^\n]*\s-delete\b/.test(c)) return 'find 루트/홈 대량 삭제';
+    if (/\s-delete\b/.test(c) && new RegExp('\\bfind\\b[^\\n]*\\s' + ROOTISH + '\\*?(?=\\s|$)[^\\n]*\\s-delete\\b').test(unquote(c))) return 'find 루트/홈 대량 삭제';
+    c = whole;
     // ⛔메모리 인덱스 통째쓰기 — 위 fileReason 과 같은 뿌리(11개 셀 공용 파일).
     //   `>>`(append)와 `tee -a` 는 통과시킨다. 그게 정본 절차다.
     var MEMIDX = /MEMORY(-[A-Z가-힣]+)?\.md/;
     if (MEMIDX.test(c)) {
       try {
-        var _m = c.match(/(\/[^\s'"|>]*\/memory\/MEMORY(?:-[A-Z가-힣]+)?\.md)/);
-        if (_m && />>|tee\s+-a/.test(c)) {
-          var _sz = fs.statSync(_m[1]).size;
+        var _re = /(?:>>|\btee\s+(?:-\S+\s+)*-\S*a\S*)\s*["']?([^\s'"|>;&]*MEMORY(?:-[A-Z가-힣]+)?\.md)/g, _m, _sz = 0;
+        var _cds = c.match(/(?:^|[;&|(\n])\s*cd\s+["']?[^\s'";&|)]+/g) || [], _hm = process.env.HOME || '';
+        var _exp = function (p) { return p.replace(/^~(?=\/|$)/, _hm).replace(/^\$\{?HOME\}?(?=\/|$)/, _hm); };
+        var _base = d.cwd || process.cwd();
+        _cds.forEach(function (x) { _base = path.resolve(_base, _exp(x.replace(/^[\s\S]*?cd\s+["']?/, ''))); });
+        while ((_m = _re.exec(c))) { try { _sz = Math.max(_sz, fs.statSync(path.resolve(_base, _exp(_m[1]))).size); } catch (e) {} }
+        if (_sz) {
           if (_sz >= 24600)   // 컷 25,000 에서 한 줄(~400B) 여유. 넘길 수 있는 상태면 미리 막는다
             return '메모리 인덱스가 로드 컷(25,000B)에 닿았다 — 지금 추가하면 **조용히 로드되지 않는다**(현재 ' +
                    _sz + 'B). 먼저 도메인 파일로 내려야 한다. ' +
@@ -95,12 +156,22 @@ function dangerReason(c) {
         return '메모리 인덱스 덮어쓰기(tee). append 는 `tee -a` 를 쓸 것';
       if (/\bsed\b[^\n|]*\s-i\b[^\n|]*MEMORY(-[A-Z가-힣]+)?\.md/.test(c))
         return '메모리 인덱스 제자리 편집(sed -i). 항목 삭제는 사용자 지시로만';
-      var seg = c.split(/[;&|\n]/).find(function (x) { return /\b(cp|mv)\b/.test(x) && MEMIDX.test(x); });
-      if (seg) {
-        var toks = seg.trim().split(/\s+/);
-        var dest = toks[toks.length - 1] || '';
-        if (/(^|\/)MEMORY(-[A-Z가-힣]+)?\.md$/.test(dest))          // 목적지가 인덱스 그 자체 = 덮어쓰기
-          return '메모리 인덱스 덮어쓰기(cp/mv). 인덱스로 복사해 넣지 말 것 — 추가는 `>>` 로';
+      var IDXEND = /(^|\/)MEMORY(-[A-Z가-힣]+)?\.md$/, IDXCP = '메모리 인덱스 덮어쓰기(cp/mv). 인덱스로 복사해 넣지 말 것 — 추가는 `>>` 로';
+      var segs2 = c.split(/[;&|\n]/).filter(function (x) { return /\b(cp|mv)\b/.test(x) && MEMIDX.test(x); });
+      for (var si = 0; si < segs2.length; si++) {
+        var cm = /^\s*(?:(?:then|do|else|sudo|command|exec|time|nohup|xargs|[({!])\s*)*(?:\S*\/)?(cp|mv)\s/.exec(segs2[si]);
+        if (!cm) { if (IDXEND.test(segs2[si].trim().split(/\s+/).pop())) return IDXCP; continue; }
+        var toks = segs2[si].slice(cm[0].length - 3).replace(/\s#.*$/, '').replace(/\d?>>?\s*\S+/g, ' ').replace(/["']/g, '').trim().split(/\s+/);
+        var dest = (toks[toks.length - 1] || '').replace(/^\$\{?(\w+)\}?(?=\/)/, function (m, v) {
+          var a = new RegExp('(?:^|[\\s;&|])' + v + '=["\']?([^\\s;&|"\']+)').exec(c); return a ? a[1] : m; });
+        var isCp = cm[1] === 'cp', toIdx = IDXEND.test(dest), par = dest.split('/').slice(-2, -1)[0];
+        // 색인 이름 그대로 memory 폴더에 복사해 넣는 것(`cp bak/MEMORY.md …/memory/`)도 덮어쓰기다
+        var intoDir = isCp && /(^|\/)memory\/?$/.test(dest) && toks.slice(1, -1).some(function (t) { return MEMIDX.test(t.split('/').pop()) && !/\/memory\//.test(t); });
+        var backup = isCp && toIdx && par !== undefined && par !== '' && par !== '.' && par !== 'memory' &&
+          (par[0] !== '$' || /\/memory\/MEMORY/.test(toks.slice(1, -1).join(' ')));
+        // 목적지가 인덱스 그 자체 = 덮어쓰기
+        if ((toIdx && !backup) || intoDir)
+          return IDXCP;
       }
       if (/\b(?:python3?|node|perl|ruby)\b/.test(codeOnly(c))) {
         var IDXQ = "/MEMORY(?:-[A-Z가-힣]+)?\\.md['\"]";
@@ -231,7 +302,7 @@ function fileReason(fp) {
 }
 
 let reason = null, cmd = '';
-if (tool === 'Bash') {
+if (tool === 'Bash' || tool === 'Monitor') {
   cmd = String(ti.command || '');
   if (cmd) reason = dangerReason(cmd) || zshTrapReason(cmd);   // 파괴 동작 먼저, 그다음 zsh·macOS 함정
 } else if (tool === 'Write' || tool === 'Edit' || tool === 'MultiEdit' || tool === 'NotebookEdit') {
